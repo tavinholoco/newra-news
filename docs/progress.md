@@ -9764,6 +9764,31 @@ nunca foi preciso), e a matéria mais velha escolhida passou de **0,4 h para
 na etapa 5.5 (`sources` no evento), **G1 abaixo de 35 % das citações** e
 **nenhum bloqueio de diversidade**.
 
+### 114. Três advisories do `cross-spawn` fecharam o CI de toda branch — corrigidas no lockfile, sem aceite ✅ 2026-12-13
+
+**Por que agora:** GHSA-ghv9-86vm-4v8m (*critical*, publicada em 01/12) e
+GHSA-m6qr-m48x-3xhh e GHSA-w3gc-668g-rf8f (*high*, 04/12) reprovaram o
+`pnpm audit --audit-level=high --prod` de **oito dos nove PRs** do plano de
+ação de novembro (#309–#313, #316–#318) sem que nenhum mexesse em
+dependência — o mesmo lockfile, a mesma reprovação. O #308 só passou porque
+o CI dele rodou antes de 01/12.
+
+- **O caminho e o alcance:** `@fastify/swagger-ui` → `@fastify/static` →
+  `glob@10.5.0` → `foreground-child@3.3.1` → `cross-spawn@7.0.6`. As três
+  são injeção de comando ou de argumento **só no Windows**, ao disparar
+  processo filho; a API roda no Linux do Render, e a UI do Swagger não é
+  registrada em produção desde a Fase 9 (`isDocsUiEnabled`). Alcance zero —
+  mas a correção cabe na faixa do pai (`foreground-child` pede `^7.0.6`),
+  então não há o que aceitar, como no item 89.
+- **A correção:** `"cross-spawn@7": "^7.1.2"` em `pnpm.overrides` (a 7.1.1
+  fecha as três; a 7.1.2 é de 29/11). As 44 ocorrências da árvore ficam em
+  7.1.2. `pnpm audit --audit-level=high --prod` sai 0: 22 *high* e 3
+  *critical*, todas na lista aceita.
+- **O mesmo commit já estava no #318** (`8c8844f`, verde no CI), e por isso
+  só destravava a ele. Aqui ele vai sozinho para a `dev`; os outros PRs o
+  recebem quando a `dev` for mergeada neles, e o #318 casa sem conflito.
+- Guardas de build e de segurança da API: 288/288.
+
 ## Fase 1 — Setup e Infraestrutura ✅ Concluída em 2026-03-13
 
 ### Checklist do PRD (seção 17)
