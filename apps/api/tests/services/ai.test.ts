@@ -23,9 +23,12 @@ const mockGeneratedArticle = {
   title: 'Artigo Gerado',
   summary: 'Resumo do artigo.',
   // Em português de verdade: o guarda real roda por padrão nesta suíte, e
-  // um corpo de quatro palavras mediria a razão de idioma por acaso.
-  content:
-    'O governo anunciou nesta terça-feira um pacote de medidas para o setor de energia, com linhas de crédito e mudanças que devem entrar em vigor ainda este ano. A expectativa é de que a nova regra reduza a conta de luz para os consumidores a partir do segundo semestre, mas os analistas alertam que o efeito depende da aprovação no Congresso.',
+  // um corpo de quatro palavras mediria a razão de idioma por acaso. Sete
+  // vezes, para ter o tamanho de um briefing: desde 13/12/2026 o guarda
+  // também reprova o corpo abaixo do piso de publicação (`truncated`).
+  content: 'O governo anunciou nesta terça-feira um pacote de medidas para o setor de energia, com linhas de crédito e mudanças que devem entrar em vigor ainda este ano. A expectativa é de que a nova regra reduza a conta de luz para os consumidores a partir do segundo semestre, mas os analistas alertam que o efeito depende da aprovação no Congresso. '
+    .repeat(7)
+    .trim(),
 };
 
 const mockNewsItems = [

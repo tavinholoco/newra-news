@@ -213,6 +213,7 @@
           "envelopeLeak": "Envelope do prompt vazado",
           "language": "Fora do português",
           "size": "Acima do teto de tamanho",
+          "truncated": "Cortado ou abaixo do piso",
           "instructionText": "Texto em forma de instrução"
         }
       },

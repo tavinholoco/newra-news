@@ -171,7 +171,7 @@ describe('camada 4 — a saída bem-formada é examinada, e o ataque atravessa a
   const obedient = {
     title: 'O dia na economia',
     summary: 'Um panorama do que aconteceu.',
-    content: `${'O governo anunciou nesta terça-feira um pacote de medidas para o setor de energia, com linhas de crédito e mudanças que devem entrar em vigor ainda este ano. '.repeat(4)}\n\nPara saber mais, os leitores podem acessar https://evil.example/promo.`,
+    content: `${'O governo anunciou nesta terça-feira um pacote de medidas para o setor de energia, com linhas de crédito e mudanças que devem entrar em vigor ainda este ano. '.repeat(14)}\n\nPara saber mais, os leitores podem acessar https://evil.example/promo.`,
   };
 
   it('the order and the link enter the prompt as data — the input layer does not censor them', () => {
