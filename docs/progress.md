@@ -9585,6 +9585,325 @@ lockfile. Decidido pelo dono, num PR separado.
   em 202 (o lote do navegador nunca passa de ~16 KB), e um corpo de 100 KB
   responde 413.
 
+### 105. O GPTBot e o Applebot fora das matérias — eles mantinham a API do Render acordada 22–24 h/dia ✅ 2026-11-11
+
+**Por que agora:** a análise dos pipelines de 15/10 a 10/11, pedida pelo dono
+em 10/11 (`docs/pipeline-action-plan-2026-11.md`, P1). O `DailyUptime` da API
+foi de **0,5–7 h/dia até 25/10** para **22–24 h/dia desde 02/11**: **224,6 h
+em 10 dias de novembro**, o que projeta ~685 h só para a API num workspace de
+750 h dividido com o `NetsheetEngine` — o caminho das suspensões de 29/08 e
+19/09. A subida começa no deploy da promoção #304 (26–27/10), que zerou o
+cache da ISR (o cache é por deploy). Ninguém soube por 9 dias (P7 do plano).
+
+**A causa, no log de CDN de 12 h de 10/11** (`vercel logs requests --scope
+tavinholocos-projects --project newra-news-web --since 12h --json`): 1.817
+requisições, ~0 humanas (1 `ProductEvent` humano desde 27/10); o **Applebot
+com 638 regenerações (MISS) de `/news/[id]`**, de 14 a 90 por hora, toda
+hora; o **GPTBot com 754 requisições** numa rajada às 18 UTC. Cada MISS é uma
+regeneração da ISR, e cada regeneração chama a API. O `robots.txt` só tirava
+o ClaudeBot das matérias (item 102).
+
+**Decidido pelo dono em 11/11:** os dois entram no grupo do ClaudeBot.
+
+- `apps/web/app/robots.ts`: `userAgent: ['ClaudeBot', 'GPTBot', 'Applebot']`
+  — um grupo só com três `User-agent` (RFC 9309, §2.1), o mesmo `disallow`
+  (o otimizador de imagem, que o grupo próprio não herda do `*`, e
+  `/{locale}/news/`). A listagem `/news`, a Home, os briefings e o `/about`
+  continuam abertos aos três; o grupo `*` não muda.
+- `apps/web/tests/lib/robots.test.ts`: os três testes do ClaudeBot viraram
+  `it.each` sobre os três robôs; **o grupo `*` não muda** (Googlebot, Bingbot,
+  `Applebot-Extended` e `OAI-SearchBot` com `allow: /` e só o otimizador
+  fora — os dois últimos são *product tokens* diferentes e não casam com o
+  grupo); e **o texto que o Next serializa** (`resolveRobots` do
+  `next@14.2.35`) põe os três `User-Agent` seguidos, antes das regras das
+  matérias. Mutações **A1.137–A1.139** (os dois saindo do grupo; o Applebot
+  sozinho saindo; um robô de busca entrando por engano).
+- `apps/web/CLAUDE.md`: a regra do grupo próprio, com os três e o porquê —
+  robô que lê as matérias custa **hora do Render**, não só ISR Write.
+- **A `dev` estava um commit atrás da `main`** (o merge da promoção #304, sem
+  conteúdo): alinhada por fast-forward antes do PR, como o `CLAUDE.md` manda.
+
+**A promoção vai sozinha e já** — cada dia custa ~23 h do Render. Promover é
+deploy novo, e o cache da ISR é por deploy: conferir antes o Usage de ISR
+Writes da Vercel (item D2 do plano).
+
+**Como saber que funcionou:**
+
+- `https://newra-news-web.vercel.app/robots.txt` com os três `User-Agent` no
+  grupo das matérias;
+- o log de CDN 48 h depois sem Applebot nem GPTBot em `/news/` (mesmo
+  comando acima, com `--since 12h`);
+- **`DailyUptime` abaixo de 10 h/dia em até 3 dias** (a série de 14 dias da
+  `/admin`, 13.9). Se outro robô aparecer no lugar deles no log, é o mesmo
+  tratamento — com o dono decidindo.
+
+### 106. O `gemini-3.8-flash` no lugar do `gemini-2.5-flash`, que desliga em 01/12 — e o cron interno fora do topo da hora ✅ 2026-11-11
+
+**Por que agora:** P2 e P3 do plano de ação de 11/11
+(`docs/pipeline-action-plan-2026-11.md`). Desde 26/10 o briefing caiu para o
+Groq em **9 de 16 dias, 4 seguidos (07–10/11)** — o gatilho de "3 dias
+seguidos" do §16 disparou —, sempre por 503 "high demand" da Gemini. Os
+briefings do Groq saem ~25 % menores e fora do formato ("Introdução",
+"Conclusão", `---`, `#` no fim). E os runs que o cron **interno** começava às
+**11:00:00 UTC** caíam no Groq **8 de 9 vezes**, contra **1 de 7** dos que o
+cron da Vercel começava às ~11:30 (correlação medida, causa não provada).
+
+**O prazo:** a página oficial de descontinuações
+(`aistudio.google.com/docs/deprecations`, relida em 11/11) dá o
+`gemini-2.5-flash` com **desligamento mais cedo em 01/12/2026**, e daí em
+diante as chamadas são **roteadas sozinhas para o `gemini-3.5-flash-lite`** —
+o `modelVersion` gravado no briefing passaria a mentir, e a qualidade mudaria
+sem PR. A mesma leitura, mais a página de preços: `gemini-3.8-flash`
+(02/09/2026), `gemini-3.6-flash` e `gemini-3.5-flash-lite` têm nível gratuito
+e nenhum tem data de desligamento; o `gemini-3.7-flash` já roteia para o
+3.8. **O limite diário do nível gratuito não é publicado** — só aparece em
+`aistudio.google.com/rate-limit`, com a conta.
+
+**Decidido pelo dono em 11/11:** `gemini-3.8-flash`.
+
+- **O modelo e o horário mudam em seis lugares**: o default de
+  `apps/api/src/config/env.ts`, o `value:` do `render.yaml`, o
+  `apps/api/.env.example`, a tabela do `docs/setup.md` e as dos dois READMEs.
+  `CRON_SCHEDULE` vai a **`20 8 * * *`** (11:20 UTC) — a disputa com o cron da
+  Vercel continua resolvida pela idempotência (`already-running` →
+  espera). A prosa que dizia "os dois apontam para o mesmo instante" (o
+  cabeçalho do job, os READMEs, o `apps/web/CLAUDE.md`) foi corrigida.
+- **A leitura da resposta da Gemini junta as partes** (`responseText` em
+  `providers/ai/gemini.provider.ts`): era `parts[0].text`. A linha 3.x tem
+  raciocínio ligado por padrão, e a documentação diz que a assinatura dele pode
+  vir em qualquer parte, sem prometer o texto numa parte só — um briefing
+  partido perderia a segunda metade em silêncio. A parte com `thought: true`
+  fica de fora. O pedido não manda `temperature` nem `thinking_budget`, que a
+  página de migração do 3.8 manda tirar, então não muda.
+- **Guarda nova: `apps/api/tests/build/env-defaults.test.ts`.** O `.default()`
+  de cada campo do `envSchema` (pelo parser) contra o `render.yaml` (com duas
+  exceções declaradas, `NODE_ENV` e `SITE_URL`), o `.env.example` e as três
+  tabelas; nenhum modelo com desligamento anunciado no default; e o cron
+  interno fora do minuto zero. Mutações **A1.140–A1.143**. Seis testes novos
+  no provider da Gemini.
+
+**O que é do dono depois da promoção:** o `render.yaml` é Blueprint, mas a
+configuração da API vive no painel do Render (o `CLAUDE.md` da raiz, "As duas
+plataformas publicam pela `main`"). **Conferir em Environment que
+`GEMINI_MODEL` = `gemini-3.8-flash` e `CRON_SCHEDULE` = `20 8 * * *`**; se o
+painel mantiver os valores antigos, mudar à mão. Uma geração real com o
+modelo novo exige a chave de verdade — as do `apps/api/.env` são
+placeholders —, então o ensaio é o primeiro run depois da promoção.
+
+**Como saber que funcionou:** o evento da etapa 6 e o `modelVersion` do
+briefing com `gemini-3.8-flash`; nos 7 runs seguintes, **fallback para o Groq
+em no máximo 1**. Se o 3.8 der 503 como o 2.5, o horário não era a causa — e
+a próxima pergunta é o limite do nível gratuito na página da conta.
+
+> **Reconferido em 13/12/2026, com o PR ainda aberto — e o prazo passou.**
+> A página de descontinuações, relida hoje, confirma: desde **01/12** o
+> endpoint do `gemini-2.5-flash` **roteia para o `gemini-3.5-flash-lite`**, e
+> o `gemini-3.8-flash` segue estável, sem data de desligamento. Em produção
+> (Neon), o `modelVersion` dos briefings de dezembro continua dizendo
+> `gemini-2.5-flash` — que é o valor da variável, não o modelo que
+> respondeu —, e **o tamanho caiu pela metade no mesmo dia**: 8–10 mil
+> caracteres em novembro, 4–5 mil desde 01/12, e **dois briefings publicados
+> com ~610 caracteres, cortados no meio da frase** (06/12, "A Austrália segue
+> na vanguarda da fiscal"; 11/12). Um corte desses não é limite de tokens: é o
+> `parts[0].text` lendo só a primeira parte de uma resposta que o modelo
+> novo devolve partida — exatamente o que o `responseText` deste PR corrige.
+> **Causa provável, não provada**: sem a chave de produção não há ensaio; a
+> prova é o primeiro run depois da promoção (briefing de 8 mil ou mais
+> caracteres, `modelVersion` `gemini-3.8-flash`). O portão de saída deixou
+> passar porque tem teto e não piso — corrigido em PR próprio (item 111).
+
+### 107. A seleção do briefing com teto por fonte — o G1 era 61,6 % das citações ✅ 2026-11-11
+
+**Por que agora:** P4 do plano de ação de 11/11
+(`docs/pipeline-action-plan-2026-11.md`). A etapa 5 pegava as **15 mais
+recentes por `publishedAt`**, e às 08:00 de Brasília quem publicou por último
+é o G1: **61,6 % das citações desde 10/10, contra 25,7 % da colheita**.
+NewsData (~19 % da colheita), TechCrunch e Trivela nunca foram citados. O
+portão 5.5 media **três fontes (o mínimo) na maioria dos dias** e **bloqueou
+os runs das 11:00 de 02/11 e 06/11** ("2 distinct sources < 3, even among
+30"); o cron das 11:30 refez e passou. E itens da ESPN chegavam ~0,9 h no
+futuro e furavam o topo da ordenação.
+
+**Decidido pelo dono em 11/11:** teto de **3 de 15**.
+
+- `apps/api/src/services/briefing-selection.ts` (novo, puro):
+  `selectBriefingItems` em duas passadas — recência **com teto** entre as das
+  últimas 24 h, depois recência **sem teto** completando o que faltou. A
+  chave de ordenação é o `publishedAt` **limitado a agora**. A etapa 5 e o
+  alargamento do portão (30) chamam a mesma função; o evento da etapa 5
+  passou a dizer `sources` e `perSourceCap`.
+- O `gates:rehearse` reconstrói o alargamento com a mesma função (antes,
+  `take: 30` por `publishedAt`).
+- **Guarda:** `tests/services/briefing-selection.test.ts` (dez testes: o teto,
+  o preenchimento quando faltam fontes, a matéria velha que não entra no
+  lugar da fresca e entra quando é o que há, o item do futuro, o empate, a
+  ordem de saída, o alargamento) e um teste de fiação no `pipeline.test.ts`
+  (o que vai à IA tem no máximo três do G1). O teste do portão continua
+  cobrando o bloqueio quando a colheita é pobre de verdade.
+- Prosa: os dois READMEs, `docs/architecture.md`, `docs/presentation.md`, o
+  `data-flow.mermaid` e uma seção nova no `apps/api/CLAUDE.md`.
+
+**O ensaio antes do merge — só leitura, no Neon de produção (MCP), sobre as
+30 colheitas de 12/10 a 11/11.** A colheita de cada dia foi reconstruída das
+`News` gravadas até o fim do run `SUCCESS` daquele dia; a regra antiga
+aplicada a ela bate com as citações reais da `BriefingSource` (fontes e fatia
+do G1) em 17 dos 30 dias — a diferença provável são as matérias re-coletadas
+de dias anteriores, que não estão nas `News` do dia. 21/10 não tem run.
+
+| | Fontes distintas por dia | G1 nas citações |
+|---|---|---|
+| citações reais | 3–8 (3 em 17 dias) | 13–87 % |
+| regra antiga, reconstruída | 2–9 (2 em 4 dias) | 13–93 % |
+| **regra nova** | **6–9** | **20 % em todos** |
+
+A primeira passada completou as 15 nos 30 dias (o preenchimento sem teto
+nunca foi preciso), e a matéria mais velha escolhida passou de **0,4 h para
+1,6 h** em média (de 1,0 h para 4,6 h no pior dia).
+
+**Como saber que funcionou:** nos 7 runs depois da promoção, **≥ 5 fontes**
+na etapa 5.5 (`sources` no evento), **G1 abaixo de 35 % das citações** e
+**nenhum bloqueio de diversidade**.
+
+### 108. A etapa 8.5 só varre o acervo inteiro quando as regras mudam ✅ 2026-11-11
+
+**Por que agora:** P5 do plano de ação de 11/11
+(`docs/pipeline-action-plan-2026-11.md`). A etapa 8.5 levava **~49 s de um run
+de ~75 s** varrendo ~10,5 mil linhas para **mudar zero**. Os runs foram de 76
+a 144 s, e o cron da Vercel espera o run por **85 s**
+(`PIPELINE_SETTLE_MAX_MS`); quando é ele quem dispara, um run mais longo fica
+sem o `refresh()`. Em **02/11 o run levou 85,05 s**, a sonda do login ficou
+na véspera e o Heartbeat reprovou — o único vermelho em 15 dias. Subir a
+janela não é saída: o `maxDuration` é 290 s e o aquecimento pode levar 75.
+
+**A correção:** a ingestão já grava o que é novo com as regras atuais, e o
+que está gravado só muda quando uma regra muda. Então a etapa passou a ter
+**dois modos**, e o evento diz qual rodou:
+
+- **`full`** quando não há varredura anterior ou quando a anterior foi feita
+  com outra versão das regras — é o dia em que uma correção alcança o
+  acervo, e "o acervo converge no dia seguinte ao deploy" continua valendo;
+- **`incremental`** quando a anterior terminou com a versão atual: só as
+  linhas com `createdAt` desde o **início** dela (`sweepStartedAt`).
+
+`planRenormalization` lê o último evento `INFO` da 8.5, e não o do último run
+— um run cuja 8.5 falhou não grava o `INFO`, e o seguinte cobre o buraco. O
+evento grava `rulesVersion`, `mode`, `since` ou `reason`/`previousVersion`,
+`sweepStartedAt` e `durationMs`.
+
+**A versão não depende de ninguém lembrar.** `RENORMALIZE_RULES_VERSION`
+(`services/renormalize-rules.ts`) é a impressão digital dos arquivos que a 8.5
+aplica — `feed-text.ts`, o classificador, `rss-sources.ts`, o próprio
+renormalizador e, de `ai-utils.ts`, só as declarações do `decodeEntities` —
+**sem comentários e sem espaço** (pelo parser). A guarda
+(`tests/services/renormalize-rules.test.ts`) a recalcula e reprova dizendo o
+valor novo; documentar uma regra não força uma varredura completa, mudar uma
+linha de código força. A mesma suíte cobra que todo import do renormalizador
+esteja na lista. Mutação **A1.144** e controle **C.03** (um comentário numa
+regra não muda a versão).
+
+- Testes: o plano (sem varredura anterior, outra versão, os eventos antigos
+  sem versão, a mesma versão, o `sweepStartedAt` ilegível), o filtro `since`
+  no renormalizador, e a fiação no pipeline (incremental com `since`,
+  completa sem, o contexto do evento, e o plano que lança degradando a 8.5
+  sem abortar o run).
+- O `POST /api/jobs/renormalize-news` não muda: continua varrendo tudo,
+  `dryRun` por padrão.
+
+**O primeiro run depois da promoção faz uma varredura completa** — os eventos
+anteriores não têm `rulesVersion`. Do segundo em diante, incremental.
+
+**Como saber que funcionou:** no evento da 8.5 do segundo run depois da
+promoção, `mode: 'incremental'` e `durationMs` **abaixo de 5 s**; o run
+abaixo de **40 s**; e a pergunta `login` do Heartbeat verde todo dia.
+
+### 109. O `heading-order` do corpo do briefing: o nível sai da ordem do documento ✅ 2026-11-11
+
+**Por que agora:** P6 do plano de ação de 11/11
+(`docs/pipeline-action-plan-2026-11.md`). `/pt-BR/article/2026-11-10` saltava
+**de `h1` para `h3`**. O Groq (que serviu o dia) escreveu cinco seções em `##`,
+cada uma com um `### Relevância`, e **um `# Síntese` no fim** — lido no Neon
+em 11/11 com a lista de subtítulos dos briefings de 05 a 11/11.
+`parseArticleBody` (`components/editorial/article-body.tsx`) dava o `h2` à
+profundidade **mais rasa do documento, onde quer que ela estivesse**: o `#` do
+fim virava `h2` e empurrava os `##` de antes para `h3`. O Lighthouse de
+segunda pode cobrar (`heading-order`), e fica mais provável quanto mais o
+Groq for usado — 9 de 16 dias desde 26/10.
+
+**A correção:** uma pilha das seções abertas, na ordem do documento. O
+primeiro subtítulo é `h2`; um mais fundo que o anterior é filho dele (um
+nível abaixo, teto `h4`); um igual ou mais raso fecha as seções até achar o
+pai, e sem pai volta a `h2`. Os casos de antes saem iguais (`##`+`###` →
+`h2`/`h3`; `###` sozinho → `h2`; `##`+`####` → `h2`/`h3`; o teto em `h4`).
+
+- **Guarda com caso real:** o corpo de 10/11 como fixture
+  (`apps/web/tests/fixtures/briefing-2026-11-10.ts`, os 6.895 caracteres
+  gravados), na propriedade que já existia (o primeiro é `h2`, nenhum sobe
+  mais de um nível) junto de quatro formas com a mais rasa no meio ou no fim;
+  os níveis exatos do briefing de 10/11 (`2,3,2,3,…,2`); a seção mais funda
+  voltando ao nível do pai; e o HTML renderizado do briefing abrindo em `h2`
+  com `Síntese` em `h2`. Os testes do `parseArticleBody` que já existiam
+  continuam verdes sem mudança.
+- `apps/web/CLAUDE.md`: a regra do nível, reescrita.
+
+**Não aberto num navegador:** o banco local não tem o briefing de 10/11, e
+um briefing local não exercita o caso; o que mede é o HTML renderizado na
+suíte, que é o que o `heading-order` lê.
+
+**Como saber que funcionou:** acessibilidade **100** em `/article/[date]` no
+próximo Lighthouse (as rotas de detalhe resolvem o briefing do dia — se for
+do Gemini, o caso não aparece; o de 10/11 é que o reproduz:
+`/pt-BR/article/2026-11-10` sem salto de nível).
+
+### 110. O alarme que faltou: as horas da API no Heartbeat, por e-mail ✅ 2026-11-11
+
+**Por que agora:** P7 do plano de ação de 11/11
+(`docs/pipeline-action-plan-2026-11.md`). As horas da API subiram de ~5 para
+**22–24 por dia a partir de 02/11** (robôs regenerando `/news/[id]`, item 105)
+e **ninguém soube por 9 dias**. O gráfico existe na `/admin` (13.9), mas
+ninguém o abre todo dia, e o `/api/metrics/http` é só de admin — o Heartbeat,
+que manda e-mail, não alcançava o número.
+
+**Decidido pelo dono em 11/11:** reprova se **ontem passou de 10 h** (a mesma
+linha dos 10 h da série da `/admin`) ou se **o mês passa de 450 h** (deixa
+~300 das 750 do workspace para o `NetsheetEngine`).
+
+- **`GET /api/health/hours`** (pública, 10/min): ontem — o último dia
+  **inteiro** — e o mês até agora, em segundos crus do `DailyUptime`
+  (`getUptimeReading`, duas consultas: a chave única de ontem e a soma do
+  mês). Pública porque as horas de instância não são sensíveis e porque o
+  batimento roda sem segredo; fatos crus, como o 13b decidiu para o arco.
+- **O Heartbeat ganhou a pergunta `hours`**, pedida só com a API já
+  acordada (não acorda nada), pulada quando ela não respondeu (uma causa, uma
+  linha). O resumo diz os números todo dia (`ontem 4,0 h; mês 30,0 h, ~124 h
+  no ritmo do mês`), e a ação da falha diz onde olhar (o log de CDN, o
+  `robots.txt`, o Billing).
+- **A projeção é a média do mês — decidido pelo dono em 13/12/2026**: horas
+  usadas ÷ horas decorridas × horas do mês, a conta do ritmo do arco da
+  `/admin` (`planPace`), calada antes de 24 h de mês
+  (`MIN_PROJECTION_ELAPSED_HOURS`). O PR propunha "no ritmo de ontem", e o
+  dono escolheu a média: o e-mail e a tela dizem o mesmo número. **O custo,
+  sabido e aceito:** a média carrega os dias ruins, então depois de corrigida
+  a causa o alarme segue vermelho até ela descer — com os números de
+  novembro (294 h em 13/11, 3 h/dia dali em diante), ~694 h em 13/11 e abaixo
+  de 450 h só em 22/11. Nesses dias o "ontem acima de 10 h" já está verde, e é
+  ele que diz se a causa ainda está lá.
+- Guardas: a matriz de autorização (pública), a `docs/api.md`, o contrato de
+  tipos (exceção: quem lê é o batimento, que não importa nada do projeto), a
+  rota, a leitura (ontem pela chave, o dia sem linha como zero, a virada do
+  mês), e no batimento os dois limiares, o dia normal, a projeção de 13/11 e
+  de 22/11, o silêncio antes de 24 h de mês, a rota sem leitura e a pergunta
+  pulada sem API. Mutação **A1.145**.
+
+**O que esperar:** o primeiro batimento depois da promoção **deve reprovar** se
+os robôs ainda estiverem na véspera (ontem acima de 10 h) — é o alarme
+funcionando. Com o item 105 no ar, o "ontem" cai abaixo de 10 h no dia
+seguinte; a projeção do mês segue vermelha até a média descer abaixo de
+450 h — num mês que já gastou demais, isso leva dias, e é o custo aceito.
+
+**Como saber que funcionou:** a linha `hours` no resumo do job do Heartbeat
+todo dia, com os números; vermelho nos dias acima dos limiares e verde nos
+outros.
+
 ### 114. Três advisories do `cross-spawn` fecharam o CI de toda branch — corrigidas no lockfile, sem aceite ✅ 2026-12-13
 
 **Por que agora:** GHSA-ghv9-86vm-4v8m (*critical*, publicada em 01/12) e
