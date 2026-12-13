@@ -1842,6 +1842,15 @@ const MUTATIONS = [
     edits: [{ find: '} else if (!endsAsCompleteSentence(article.content)) {', replace: '} else if (false) {' }],
     expect: 'blocks a briefing that stops mid-sentence',
   },
+  {
+    id: 'A1.148',
+    what: 'o batimento volta a perguntar pelo briefing de hoje pelo relógio — o agendado atrasado de madrugada reprova por nada',
+    pkg: 'api',
+    test: 'tests/scripts/heartbeat.test.ts',
+    file: 'apps/api/scripts/heartbeat.ts',
+    edits: [{ find: 'now.getTime() < due.getTime() ? new Date(now.getTime() - DAY_MS) : now', replace: 'now' }],
+    expect: 'before the cron of the day, asks for yesterday',
+  },
   // ── Controles: o script se vendo falhar ──────────────────────────────────
   {
     id: 'C.01',

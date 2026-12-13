@@ -9945,6 +9945,34 @@ caractere, por dia). Um bloqueio `stage-6.5:truncated` na tabela de falhas da
 bloqueio **todo dia** é sinal de que o provider ainda lê a resposta pela
 metade — e aí é o `responseText` que se olha.
 
+### 112. O Heartbeat pergunta pelo briefing que já devia existir — e para de reprovar de madrugada ✅ 2026-12-13
+
+**O sintoma:** de 01 a 13/12/2026, **8 dos 12 batimentos reprovaram** com "o
+briefing mais novo é de ontem" — e o pipeline tinha rodado em todos esses
+dias. O agendado das 12:40 UTC passou a ser executado pelo GitHub **entre
+03:38 e 06:08 UTC do dia seguinte** (o `schedule` do Actions é despriorizado
+e atrasa sem aviso; armadilha já registrada para o keep-alive), horas antes
+do cron das ~11:00–11:31 UTC. O `evaluate` perguntava pelo dia do relógio do
+runner, que ainda não tinha briefing. Um e-mail de falha que chega todo dia
+por nada é um e-mail que se aprende a ignorar — e no meio deles havia
+alarmes de verdade (a coleta degradada, os briefings cortados do item 111).
+
+- **`briefingDayFor(now)`** (`apps/api/scripts/heartbeat.ts`): antes de
+  **12:00 UTC** (`BRIEFING_DUE_UTC_HOUR`), o dia esperado é o de ontem; dali
+  em diante, o de hoje. O briefing de hoje é aceito também antes da hora (o
+  agendado que chegou no horário, com o cron já rodado).
+- **As Homes e a sonda do login seguem o briefing encontrado**, não o
+  relógio: a Home tem de mostrar o briefing que a API diz ser o mais novo, e
+  a sonda não pode ser mais velha que ele.
+- **A folga é de um dia, nunca de dois** — um briefing de anteontem às 04:00
+  UTC reprova, com teste. O resumo diz "(o cron de hoje ainda não rodou)"
+  quando perguntou por ontem, e o veredito ganhou `briefingDay`.
+- Mutação **A1.148**.
+
+**O que não muda:** o horário do agendado. Movê-lo não resolve um atraso que
+o GitHub não promete limitar; a pergunta certa independe da hora em que o
+job roda.
+
 ## Fase 1 — Setup e Infraestrutura ✅ Concluída em 2026-03-13
 
 ### Checklist do PRD (seção 17)

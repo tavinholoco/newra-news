@@ -104,6 +104,29 @@ const WOKE_SLACK_MS = 15_000;
 
 const DAY_MS = 86_400_000;
 
+/**
+ * **A hora UTC a partir da qual o briefing de hoje já devia existir.**
+ *
+ * O batimento é agendado para 12:40 UTC, mas o `schedule` do GitHub atrasa —
+ * e em dezembro de 2026 ele passou a rodar entre 03:00 e 06:00 UTC **do dia
+ * seguinte**, horas antes do cron das ~11:00–11:31 UTC. Perguntando pelo
+ * briefing de "hoje" pelo relógio do runner, 8 dos 12 batimentos de 01 a
+ * 13/12 reprovaram com "o briefing mais novo é de ontem" num dia em que o
+ * pipeline tinha rodado — e um e-mail que chega todo dia por nada é um
+ * e-mail que se aprende a ignorar. Antes desta hora, o dia esperado é o de
+ * ontem; o cron dispara até 11:31 e o run leva ~2 min, então 12:00 deixa
+ * folga sem esconder um dia perdido por mais de meio dia.
+ */
+export const BRIEFING_DUE_UTC_HOUR = 12;
+
+/** O dia UTC cujo briefing já devia estar no ar em `now`. */
+export function briefingDayFor(now: Date): string {
+  const due = new Date(now);
+  due.setUTCHours(BRIEFING_DUE_UTC_HOUR, 0, 0, 0);
+  const day = now.getTime() < due.getTime() ? new Date(now.getTime() - DAY_MS) : now;
+  return day.toISOString().slice(0, 10);
+}
+
 export interface Probe {
   /** `null` quando não houve resposta (timeout ou transporte). */
   status: number | null;
@@ -160,6 +183,8 @@ export interface Check {
 export interface Verdict {
   ok: boolean;
   today: string;
+  /** O dia do briefing que foi perguntado — ontem, antes de `BRIEFING_DUE_UTC_HOUR`. */
+  briefingDay: string;
   checks: Check[];
   apiProbe: { ms: number; woke: boolean | null; status: number | null; attempts: number };
 }
@@ -260,6 +285,8 @@ const describeProbe = (probe: Probe) =>
 /** O veredito — puro, sobre o que foi observado. */
 export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict {
   const today = o.now.toISOString().slice(0, 10);
+  const expected = briefingDayFor(o.now);
+  const early = expected !== today ? ' (o cron de hoje ainda não rodou)' : '';
   const checks: Check[] = [];
 
   // 1. O site.
@@ -313,8 +340,8 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
   const newest = o.latest?.status === 200 ? latestDate(o.latest) : null;
   if (state !== 'up' || o.latest === null) {
     checks.push({ id: 'briefing', state: 'skipped', summary: 'sem a API, não dá para perguntar' });
-  } else if (newest === today) {
-    checks.push({ id: 'briefing', state: 'ok', summary: `briefing de ${today} no ar` });
+  } else if (newest === expected || newest === today) {
+    checks.push({ id: 'briefing', state: 'ok', summary: `briefing de ${newest} no ar${newest === today ? '' : early}` });
   } else {
     checks.push({
       id: 'briefing',
@@ -322,7 +349,7 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
       summary:
         o.latest.status === 404
           ? 'nenhum briefing na API'
-          : `o briefing mais novo é de ${newest ?? 'data ilegível'}, não de ${today}`,
+          : `o briefing mais novo é de ${newest ?? 'data ilegível'}, não de ${expected}${early}`,
       action:
         'O run de hoje não gravou briefing. A faixa de desfechos da /admin diz em que etapa parou; o log do cron (`cron.daily-news`) na Vercel diz se ele acordou a API.',
     });
@@ -335,11 +362,11 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
   } else {
     const stale = HOME_LOCALES.filter((locale) => {
       const home = o.homes[locale];
-      return !(home?.status === 200 && home.body.includes(`/${locale}/article/${today}`));
+      return !(home?.status === 200 && home.body.includes(`/${locale}/article/${newest}`));
     });
     checks.push(
       stale.length === 0
-        ? { id: 'home', state: 'ok', summary: `as Homes mostram o briefing de ${today}` }
+        ? { id: 'home', state: 'ok', summary: `as Homes mostram o briefing de ${newest}` }
         : {
             id: 'home',
             state: 'fail',
@@ -372,16 +399,16 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
         action:
           '401 é o par `AUTH_JWT_SECRET` divergente entre a Vercel e o Render: todo leitor logado está recebendo 401. Confira que os dois valores são iguais nos dois painéis. `not-configured` é a variável ausente na Vercel; `unreachable`, a API sem responder ao cron.',
       });
-    } else if (day !== today) {
+    } else if (day === undefined || day < (newest ?? expected)) {
       checks.push({
         id: 'login',
         state: 'fail',
-        summary: `a sonda do login mais nova é de ${day}, não de ${today}`,
+        summary: `a sonda do login mais nova é de ${day}, não de ${newest ?? expected}`,
         action:
           'O cron não regenerou a sonda hoje. Procure `cron.daily-news.warm` no log da Vercel da hora do cron; o botão da /admin, com o run do dia fechado, refaz o conjunto.',
       });
     } else {
-      checks.push({ id: 'login', state: 'ok', summary: `a API aceitou a sonda do login em ${today}` });
+      checks.push({ id: 'login', state: 'ok', summary: `a API aceitou a sonda do login em ${day}` });
     }
   }
 
@@ -458,6 +485,7 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
   return {
     ok: checks.every((c) => c.state !== 'fail'),
     today,
+    briefingDay: expected,
     checks,
     apiProbe: {
       ms: first?.ms ?? 0,

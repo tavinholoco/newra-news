@@ -4,6 +4,8 @@ import path from 'node:path';
 import {
   ACTIVITY_WARN_DAYS,
   API_RETRY_PAUSE_MS,
+  BRIEFING_DUE_UTC_HOUR,
+  briefingDayFor,
   HOURS_MONTH_LIMIT,
   HOURS_YESTERDAY_LIMIT,
   evaluate,
@@ -351,6 +353,51 @@ describe('o veredito', () => {
   it('never rehearses unless asked', () => {
     expect(evaluate(healthy()).checks.some((c) => c.id === 'rehearsal')).toBe(false);
     expect(evaluate(healthy(), { rehearsal: false }).ok).toBe(true);
+  });
+
+  /**
+   * **O GitHub atrasa o agendado, e em dezembro de 2026 ele passou a rodar de
+   * madrugada do dia seguinte** — 8 de 12 batimentos reprovaram por "o
+   * briefing mais novo é de ontem" antes de o cron de hoje rodar.
+   */
+  it('before the cron of the day, asks for yesterday — the delayed schedule of December 2026', () => {
+    const now = new Date('2026-12-13T04:53:50.000Z');
+    const o = healthy({
+      now,
+      homes: { 'pt-BR': homeWith('pt-BR', '2026-12-12'), en: homeWith('en', '2026-12-12') },
+      latest: probe(200, JSON.stringify({ data: { date: '2026-12-12T00:00:00.000Z' } })),
+      authProbe: authWith(true, '2026-12-12'),
+      repoPushedAt: '2026-12-12T20:00:00Z',
+    });
+    const verdict = evaluate(o);
+
+    expect(briefingDayFor(now)).toBe('2026-12-12');
+    expect(verdict.briefingDay).toBe('2026-12-12');
+    expect(verdict.checks.filter((c) => c.state === 'fail')).toEqual([]);
+    expect(verdict.checks.find((c) => c.id === 'briefing')?.summary).toContain('o cron de hoje ainda não rodou');
+  });
+
+  it('before the cron, a briefing from two days ago still fails — the early hour forgives one day, not two', () => {
+    const o = healthy({
+      now: new Date('2026-12-13T04:53:50.000Z'),
+      latest: probe(200, JSON.stringify({ data: { date: '2026-12-11T00:00:00.000Z' } })),
+    });
+    const briefing = evaluate(o).checks.find((c) => c.id === 'briefing');
+
+    expect(briefing?.state).toBe('fail');
+    expect(briefing?.summary).toContain('não de 2026-12-12');
+  });
+
+  it(`from ${BRIEFING_DUE_UTC_HOUR}:00 UTC on, asks for today — the cron fires by 11:31`, () => {
+    expect(briefingDayFor(new Date('2026-12-13T11:59:59.000Z'))).toBe('2026-12-12');
+    expect(briefingDayFor(new Date('2026-12-13T12:00:00.000Z'))).toBe('2026-12-13');
+    expect(BRIEFING_DUE_UTC_HOUR).toBeGreaterThanOrEqual(12);
+    expect(BRIEFING_DUE_UTC_HOUR).toBeLessThanOrEqual(13);
+  });
+
+  it('accepts today early too — the cron of the day already ran on a run that came on time', () => {
+    const o = healthy({ now: new Date(`${TODAY}T11:45:00.000Z`) });
+    expect(evaluate(o).checks.filter((c) => c.state === 'fail')).toEqual([]);
   });
 
   it('reads today in UTC — the day of `Article.date`, not of the runner', () => {
