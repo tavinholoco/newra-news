@@ -4,9 +4,15 @@ import path from 'node:path';
 import {
   ACTIVITY_WARN_DAYS,
   API_RETRY_PAUSE_MS,
+  BRIEFING_DUE_UTC_HOUR,
+  briefingDayFor,
+  HOURS_MONTH_LIMIT,
+  HOURS_YESTERDAY_LIMIT,
+  MIN_PROJECTION_ELAPSED_HOURS,
   evaluate,
   main,
   observe,
+  projectMonthHours,
   renderSummary,
   type Observation,
   type Probe,
@@ -45,6 +51,22 @@ const authWith = (ok: boolean, day: string, status: number | null = ok ? 200 : 4
     }),
   );
 
+/** O que `GET /api/health/hours` devolve (P7): ontem e o mês, em segundos. */
+const hoursWith = (yesterdayHours: number, monthHours: number) =>
+  probe(
+    200,
+    JSON.stringify({
+      data: {
+        yesterday: { date: '2026-10-07', seconds: Math.round(yesterdayHours * 3600) },
+        month: { start: '2026-10-01', seconds: Math.round(monthHours * 3600) },
+        checkedAt: NOW.toISOString(),
+      },
+    }),
+  );
+
+/** Um dia normal de outubro: ~4 h ontem, ~30 h no mês. */
+const HOURS_OK = hoursWith(4, 30);
+
 function healthy(overrides: Partial<Observation> = {}): Observation {
   return {
     now: NOW,
@@ -52,6 +74,7 @@ function healthy(overrides: Partial<Observation> = {}): Observation {
     api: [probe(200, JSON.stringify({ status: 'ok', uptime: 3600 }), 280)],
     latest: probe(200, JSON.stringify({ data: { date: `${TODAY}T00:00:00.000Z` } })),
     authProbe: authWith(true, TODAY),
+    hours: HOURS_OK,
     repoPushedAt: '2026-10-07T19:07:46Z',
     ...overrides,
   };
@@ -71,8 +94,101 @@ describe('o veredito', () => {
       ['briefing', 'ok'],
       ['home', 'ok'],
       ['login', 'ok'],
+      ['hours', 'ok'],
       ['activity', 'ok'],
     ]);
+  });
+
+  /**
+   * **As horas da API** — P7 do plano de ação de 11/11/2026. As horas
+   * subiram de ~5 para 22–24 por dia em 02/11 e ninguém soube por nove dias.
+   * Limiares do dono: ontem acima de 10 h, ou o mês acima de 450 h no ritmo
+   * do mês — a conta do arco da `/admin` (decisão de 13/12/2026).
+   */
+  it('the owner thresholds: 10 h yesterday, 450 h in the month', () => {
+    expect(HOURS_YESTERDAY_LIMIT).toBe(10);
+    expect(HOURS_MONTH_LIMIT).toBe(450);
+  });
+
+  it('fails when yesterday went past 10 h — the robots of November 2026', () => {
+    const hours = evaluate(healthy({ hours: hoursWith(23.9, 120) })).checks.find((c) => c.id === 'hours');
+
+    expect(hours?.state).toBe('fail');
+    expect(hours?.summary).toMatch(/ontem \(2026-10-07\) 23,9 h, acima de 10 h/);
+    expect(hours?.action).toMatch(/robots\.txt/);
+  });
+
+  it('fails when the month, at the month pace, ends past 450 h — even with a day under 10 h', () => {
+    // 08/10 12:41 UTC: 180,7 h de mês decorridas; 120 h usadas × 744 / 180,7.
+    const hours = evaluate(healthy({ hours: hoursWith(9, 120) })).checks.find((c) => c.id === 'hours');
+
+    expect(hours?.state).toBe('fail');
+    expect(hours?.summary).not.toMatch(/acima de 10 h/);
+    expect(hours?.summary).toMatch(/o mês termina em ~494 h no ritmo do mês, acima de 450 h/);
+  });
+
+  it('passes, with the numbers, on a normal day', () => {
+    const hours = evaluate(healthy()).checks.find((c) => c.id === 'hours');
+
+    expect(hours?.state).toBe('ok');
+    expect(hours?.summary).toBe('ontem 4,0 h; mês 30,0 h, ~124 h no ritmo do mês');
+  });
+
+  it('projects at the month pace — the /admin arc account — and stays red until the average comes down', () => {
+    // Decisão do dono em 13/12/2026. 13/11 com o mês já em 294 h (os robôs) e
+    // ontem em 3 h (o robots.txt no ar): 294 / 305 h decorridas × 720 h. O
+    // custo aceito é este — o "ontem" já está verde e o mês segue vermelho.
+    const now = new Date('2026-11-13T17:00:00.000Z');
+    const reading = {
+      yesterday: { date: '2026-11-12', seconds: 3 * 3600 },
+      month: { start: '2026-11-01', seconds: 294 * 3600 },
+    };
+
+    expect(Math.round(projectMonthHours(reading, now) ?? 0)).toBe(694);
+    const hours = evaluate(healthy({ now, hours: hoursWith(3, 294) })).checks.find((c) => c.id === 'hours');
+    expect(hours?.state).toBe('fail');
+    expect(hours?.summary).not.toMatch(/acima de 10 h/);
+
+    // A 3 h/dia, a média passa abaixo de 450 h em 22/11: 321 / 521 × 720.
+    const later = new Date('2026-11-22T17:00:00.000Z');
+    expect(Math.round(projectMonthHours({ ...reading, month: { ...reading.month, seconds: 321 * 3600 } }, later) ?? 0)).toBe(
+      444,
+    );
+  });
+
+  it('stays quiet about the month before 24 h of it — one wake-up on the 1st is not a month', () => {
+    expect(MIN_PROJECTION_ELAPSED_HOURS).toBe(24);
+    const now = new Date('2026-11-01T17:00:00.000Z');
+    const reading = {
+      yesterday: { date: '2026-10-31', seconds: 4 * 3600 },
+      month: { start: '2026-11-01', seconds: 17 * 3600 },
+    };
+
+    expect(projectMonthHours(reading, now)).toBeNull();
+    const hours = evaluate(healthy({ now, hours: hoursWith(4, 17) })).checks.find((c) => c.id === 'hours');
+    expect(hours?.state).toBe('ok');
+    expect(hours?.summary).toBe('ontem 4,0 h; mês 17,0 h, sem projeção antes de 24 h de mês');
+  });
+
+  it('fails when the hours route does not answer with the reading', () => {
+    const hours = evaluate(healthy({ hours: probe(404, '{"error":"Not found"}') })).checks.find(
+      (c) => c.id === 'hours',
+    );
+
+    expect(hours?.state).toBe('fail');
+    expect(hours?.summary).toMatch(/não é a leitura/);
+  });
+
+  it('does not ask about the hours without the API — one cause, one line', () => {
+    const hours = evaluate(
+      healthy({
+        api: [probe(503, 'Service Suspended', 300, { 'x-render-routing': 'suspend' })],
+        latest: null,
+        hours: null,
+      }),
+    ).checks.find((c) => c.id === 'hours');
+
+    expect(hours?.state).toBe('skipped');
   });
 
   /**
@@ -260,6 +376,51 @@ describe('o veredito', () => {
     expect(evaluate(healthy(), { rehearsal: false }).ok).toBe(true);
   });
 
+  /**
+   * **O GitHub atrasa o agendado, e em dezembro de 2026 ele passou a rodar de
+   * madrugada do dia seguinte** — 8 de 12 batimentos reprovaram por "o
+   * briefing mais novo é de ontem" antes de o cron de hoje rodar.
+   */
+  it('before the cron of the day, asks for yesterday — the delayed schedule of December 2026', () => {
+    const now = new Date('2026-12-13T04:53:50.000Z');
+    const o = healthy({
+      now,
+      homes: { 'pt-BR': homeWith('pt-BR', '2026-12-12'), en: homeWith('en', '2026-12-12') },
+      latest: probe(200, JSON.stringify({ data: { date: '2026-12-12T00:00:00.000Z' } })),
+      authProbe: authWith(true, '2026-12-12'),
+      repoPushedAt: '2026-12-12T20:00:00Z',
+    });
+    const verdict = evaluate(o);
+
+    expect(briefingDayFor(now)).toBe('2026-12-12');
+    expect(verdict.briefingDay).toBe('2026-12-12');
+    expect(verdict.checks.filter((c) => c.state === 'fail')).toEqual([]);
+    expect(verdict.checks.find((c) => c.id === 'briefing')?.summary).toContain('o cron de hoje ainda não rodou');
+  });
+
+  it('before the cron, a briefing from two days ago still fails — the early hour forgives one day, not two', () => {
+    const o = healthy({
+      now: new Date('2026-12-13T04:53:50.000Z'),
+      latest: probe(200, JSON.stringify({ data: { date: '2026-12-11T00:00:00.000Z' } })),
+    });
+    const briefing = evaluate(o).checks.find((c) => c.id === 'briefing');
+
+    expect(briefing?.state).toBe('fail');
+    expect(briefing?.summary).toContain('não de 2026-12-12');
+  });
+
+  it(`from ${BRIEFING_DUE_UTC_HOUR}:00 UTC on, asks for today — the cron fires by 11:31`, () => {
+    expect(briefingDayFor(new Date('2026-12-13T11:59:59.000Z'))).toBe('2026-12-12');
+    expect(briefingDayFor(new Date('2026-12-13T12:00:00.000Z'))).toBe('2026-12-13');
+    expect(BRIEFING_DUE_UTC_HOUR).toBeGreaterThanOrEqual(12);
+    expect(BRIEFING_DUE_UTC_HOUR).toBeLessThanOrEqual(13);
+  });
+
+  it('accepts today early too — the cron of the day already ran on a run that came on time', () => {
+    const o = healthy({ now: new Date(`${TODAY}T11:45:00.000Z`) });
+    expect(evaluate(o).checks.filter((c) => c.state === 'fail')).toEqual([]);
+  });
+
   it('reads today in UTC — the day of `Article.date`, not of the runner', () => {
     // 01:30 em São Paulo de 09/10 ainda é 08/10 em UTC… e 23:59 de 08/10 em
     // São Paulo já é 09/10 em UTC.
@@ -313,13 +474,15 @@ describe('a observação, com o fetch de mentira', () => {
     new Response(body, { status: 200, headers });
 
   const PROBE = JSON.stringify({ ok: true, reason: 'accepted', status: 200, checkedAt: `${TODAY}T11:03:00.000Z` });
+  const HOURS = '{"data":{"yesterday":{"date":"2026-10-07","seconds":14400},"month":{"start":"2026-10-01","seconds":108000},"checkedAt":"2026-10-08T12:41:00.000Z"}}';
 
-  it('asks both Homes, the health, the latest briefing and the login probe — and only GETs', async () => {
+  it('asks both Homes, the health, the latest briefing, the hours and the login probe — and only GETs', async () => {
     const { fetchFn, calls } = respond({
       [`${SITE}/pt-BR`]: [ok(`/pt-BR/article/${TODAY}`)],
       [`${SITE}/en`]: [ok(`/en/article/${TODAY}`)],
       [`${API}/api/health`]: [ok('{"status":"ok","uptime":10}')],
       [`${API}/api/articles/latest`]: [ok(`{"data":{"date":"${TODAY}T00:00:00.000Z"}}`)],
+      [`${API}/api/health/hours`]: [ok(HOURS)],
       [`${SITE}/api/health/auth`]: [ok(PROBE)],
     });
 
@@ -338,6 +501,7 @@ describe('a observação, com o fetch de mentira', () => {
       [
         `${API}/api/articles/latest`,
         `${API}/api/health`,
+        `${API}/api/health/hours`,
         `${SITE}/api/health/auth`,
         `${SITE}/en`,
         `${SITE}/pt-BR`,
@@ -356,6 +520,7 @@ describe('a observação, com o fetch de mentira', () => {
       [`${SITE}/en`]: [ok(`/en/article/${TODAY}`)],
       [`${API}/api/health`]: [new Error('The operation was aborted due to timeout'), ok('{"uptime":3}')],
       [`${API}/api/articles/latest`]: [ok(`{"data":{"date":"${TODAY}T00:00:00.000Z"}}`)],
+      [`${API}/api/health/hours`]: [ok(HOURS)],
       [`${SITE}/api/health/auth`]: [ok(PROBE)],
     });
 
@@ -394,7 +559,9 @@ describe('a observação, com o fetch de mentira', () => {
     });
 
     expect(calls).not.toContain(`${API}/api/articles/latest`);
+    expect(calls).not.toContain(`${API}/api/health/hours`);
     expect(o.latest).toBeNull();
+    expect(o.hours).toBeNull();
     expect(evaluate(o).checks.find((c) => c.id === 'api')?.summary).toMatch(/suspen/i);
   });
 });
@@ -439,6 +606,7 @@ describe('a saída do processo', () => {
           JSON.stringify({ ok: true, reason: 'accepted', status: 200, checkedAt: `${TODAY}T11:03:00.000Z` }),
         );
       }
+      if (url.endsWith('/api/health/hours')) return new Response('{"data":{"yesterday":{"date":"2026-10-07","seconds":14400},"month":{"start":"2026-10-01","seconds":108000},"checkedAt":"2026-10-08T12:41:00.000Z"}}');
       const locale = url.endsWith('/en') ? 'en' : 'pt-BR';
       return new Response(`/${locale}/article/${TODAY}`);
     }) as typeof fetch;
@@ -474,6 +642,7 @@ describe('a saída do processo', () => {
             JSON.stringify({ ok: true, reason: 'accepted', status: 200, checkedAt: `${TODAY}T11:03:00.000Z` }),
           );
         }
+        if (url.endsWith('/api/health/hours')) return new Response('{"data":{"yesterday":{"date":"2026-10-07","seconds":14400},"month":{"start":"2026-10-01","seconds":108000},"checkedAt":"2026-10-08T12:41:00.000Z"}}');
         const locale = url.endsWith('/en') ? 'en' : 'pt-BR';
         return new Response(`/${locale}/article/${TODAY}`);
       }) as typeof fetch,

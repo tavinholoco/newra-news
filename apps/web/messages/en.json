@@ -213,6 +213,7 @@
           "envelopeLeak": "Prompt envelope leaked",
           "language": "Not in Portuguese",
           "size": "Above the size ceiling",
+          "truncated": "Cut off or below the floor",
           "instructionText": "Instruction-like text"
         }
       },

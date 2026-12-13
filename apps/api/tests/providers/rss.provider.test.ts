@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Category } from '@newranews/database';
-import { fetchFromRss, fetchFromRssWithOutcomes, parsePubDate } from '../../src/providers/news/rss.provider';
+import { FEED_USER_AGENT, fetchFromRss, fetchFromRssWithOutcomes, parsePubDate } from '../../src/providers/news/rss.provider';
 import { rssSources, type RssSource } from '../../src/config/rss-sources';
 import { baseLogger } from '../../src/utils/logger';
 
@@ -37,6 +37,8 @@ const sourceWithoutCategory: RssSource = {
 
 function mockFetchResponse(contentType = 'application/xml; charset=UTF-8', body = '') {
   mockFetch.mockResolvedValue({
+    ok: true,
+    status: 200,
     arrayBuffer: () => Promise.resolve(new TextEncoder().encode(body).buffer),
     headers: new Headers({ 'content-type': contentType }),
   });
@@ -207,10 +209,14 @@ describe('fetchFromRss', () => {
   it('should not block other sources when one source fails', async () => {
     mockFetch
       .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
         arrayBuffer: () => Promise.reject(new Error('Network error')),
         headers: new Headers({ 'content-type': 'text/xml' }),
       })
       .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
         arrayBuffer: () => Promise.resolve(new TextEncoder().encode('').buffer),
         headers: new Headers({ 'content-type': 'application/xml; charset=UTF-8' }),
       });
@@ -270,10 +276,14 @@ describe('fetchFromRssWithOutcomes — o desfecho por feed', () => {
   it('carries the exception of the feed that threw, and zero items for it', async () => {
     mockFetch
       .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
         arrayBuffer: () => Promise.reject(new Error('Network error')),
         headers: new Headers({ 'content-type': 'text/xml' }),
       })
       .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
         arrayBuffer: () => Promise.resolve(new TextEncoder().encode('').buffer),
         headers: new Headers({ 'content-type': 'application/xml; charset=UTF-8' }),
       });
@@ -310,6 +320,8 @@ describe('fetchFromRssWithOutcomes — o desfecho por feed', () => {
               setTimeout(
                 () =>
                   resolve({
+                    ok: true,
+                    status: 200,
                     arrayBuffer: () => Promise.resolve(new TextEncoder().encode('').buffer),
                     headers: new Headers({ 'content-type': 'application/xml; charset=UTF-8' }),
                   }),
@@ -358,6 +370,8 @@ describe('fetchFromRssWithOutcomes — o desfecho por feed', () => {
  */
 describe('fetchFromRssWithOutcomes — a falha rápida de rede', () => {
   const okResponse = () => ({
+    ok: true,
+    status: 200,
     arrayBuffer: () => Promise.resolve(new TextEncoder().encode('').buffer),
     headers: new Headers({ 'content-type': 'application/xml; charset=UTF-8' }),
   });
@@ -591,8 +605,34 @@ describe('fetchFeedXml encoding', () => {
     // com todas as fontes em paralelo basta uma.
     expect(mockFetch).toHaveBeenCalledWith(sourceWithCategory.url, {
       signal: expect.any(AbortSignal),
+      headers: expect.objectContaining({ 'user-agent': FEED_USER_AGENT }),
     });
     expect(mockParseString).toHaveBeenCalled();
+  });
+
+  /**
+   * **A TechCrunch, de 14/11 a 13/12/2026:** 403 com página HTML ao
+   * `User-Agent` do undici, e a falha gravada como erro do parser.
+   */
+  it('identifies itself honestly — the product and where to read about it, never a browser', () => {
+    expect(FEED_USER_AGENT).toMatch(/^NewraNews\/\d/);
+    expect(FEED_USER_AGENT).toContain('https://newra-news-web.vercel.app/about');
+    expect(FEED_USER_AGENT).not.toMatch(/Mozilla|Chrome|Safari|Gecko/);
+  });
+
+  it('names an HTTP refusal as one, and never hands the error page to the parser', async () => {
+    mockFetch.mockResolvedValue({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      arrayBuffer: () => Promise.resolve(new TextEncoder().encode('<!DOCTYPE html><html>blocked</html>').buffer),
+      headers: new Headers({ 'content-type': 'text/html; charset=UTF-8' }),
+    });
+
+    const { outcomes } = await fetchFromRssWithOutcomes([sourceWithCategory]);
+
+    expect(outcomes[0]).toEqual(expect.objectContaining({ fetched: 0, failure: 'HTTP 403 Forbidden' }));
+    expect(mockParseString).not.toHaveBeenCalled();
   });
 
   it('should detect charset from XML declaration when Content-Type has no charset', async () => {
@@ -600,6 +640,8 @@ describe('fetchFeedXml encoding', () => {
     const xmlBytes = new TextEncoder().encode(xmlDecl);
 
     mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
       arrayBuffer: () => Promise.resolve(xmlBytes.buffer),
       headers: new Headers({ 'content-type': 'text/xml' }),
     });
@@ -611,6 +653,8 @@ describe('fetchFeedXml encoding', () => {
 
   it('should default to UTF-8 when no charset info is available', async () => {
     mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
       arrayBuffer: () => Promise.resolve(new TextEncoder().encode('<rss/>').buffer),
       headers: new Headers({ 'content-type': 'text/xml' }),
     });
