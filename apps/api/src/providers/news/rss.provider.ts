@@ -38,6 +38,27 @@ const FEED_TIMEOUT_MS = 30_000;
 const FEED_FAST_FAIL_MS = 5_000;
 const FEED_RETRY_DELAY_MS = 2_000;
 
+/**
+ * **Quem pede o feed se identifica — e é o que trouxe a TechCrunch de volta.**
+ *
+ * Até 13/12/2026 o `fetch` saía sem `User-Agent` próprio: o do undici é
+ * `node`. A TechCrunch passou a responder **403 com uma página HTML** a esse
+ * cabeçalho em **14/11/2026** — a última coleta boa foi em 13/11 —, e todo
+ * run desde então saiu com a coleta degradada por uma fonte que não
+ * respondia. Medido em 13/12: sem cabeçalho ou com `node`, 403 `text/html`;
+ * com este, 200 `application/rss+xml`.
+ *
+ * **Honesto de propósito:** o nome do produto e o endereço que diz quem
+ * somos, nunca um navegador de mentira. Um veículo que bloqueia leitor de
+ * feed declarado está decidindo isso, e a decisão é dele.
+ */
+export const FEED_USER_AGENT = 'NewraNews/1.0 (+https://newra-news-web.vercel.app/about)';
+
+const feedRequest = (): RequestInit => ({
+  signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+  headers: { 'user-agent': FEED_USER_AGENT, accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8' },
+});
+
 const parser = new Parser<Record<string, never>, CustomItem>({
   customFields: {
     item: [
@@ -180,7 +201,7 @@ function isFastNetworkFailure(error: unknown, elapsedMs: number): boolean {
 async function fetchWithRetry(url: string, feed: string): Promise<Response> {
   const startedAt = Date.now();
   try {
-    return await fetch(url, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) });
+    return await fetch(url, feedRequest());
   } catch (error) {
     if (!isFastNetworkFailure(error, Date.now() - startedAt)) throw error;
     baseLogger.warn(
@@ -188,7 +209,7 @@ async function fetchWithRetry(url: string, feed: string): Promise<Response> {
       '[rss] falha rápida de rede; nova tentativa',
     );
     await new Promise((resolve) => setTimeout(resolve, FEED_RETRY_DELAY_MS));
-    return fetch(url, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) });
+    return fetch(url, feedRequest());
   }
 }
 
@@ -199,6 +220,13 @@ async function fetchFeedXml(url: string, feed: string): Promise<string> {
   // o seu (15 s); este não tinha nenhum. Trinta segundos é folga sobre o pior
   // caso observado num feed lento e cabe no orçamento do cron diário.
   const response = await fetchWithRetry(url, feed);
+  // **Uma resposta de erro não é um feed.** Antes daqui, o 403 da TechCrunch
+  // ia ao parser como XML e a `SourceHealth` gravava "Invalid character in
+  // entity name" — a frase do parser sobre a página de bloqueio, um mês
+  // inteiro sem dizer que era uma recusa.
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`);
+  }
   const buffer = await response.arrayBuffer();
 
   const contentType = response.headers.get('content-type') || '';

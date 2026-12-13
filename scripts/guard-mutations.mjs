@@ -1851,6 +1851,24 @@ const MUTATIONS = [
     edits: [{ find: 'now.getTime() < due.getTime() ? new Date(now.getTime() - DAY_MS) : now', replace: 'now' }],
     expect: 'before the cron of the day, asks for yesterday',
   },
+  {
+    id: 'A1.149',
+    what: 'o feed volta a ser pedido sem se identificar — a TechCrunch responde 403 ao User-Agent do undici',
+    pkg: 'api',
+    test: 'tests/providers/rss.provider.test.ts',
+    file: 'apps/api/src/providers/news/rss.provider.ts',
+    edits: [{ find: "headers: { 'user-agent': FEED_USER_AGENT, ", replace: 'headers: { ' }],
+    expect: 'should detect charset from Content-Type header',
+  },
+  {
+    id: 'A1.150',
+    what: 'a resposta de erro volta ao parser como XML — a recusa vira "Invalid character in entity name"',
+    pkg: 'api',
+    test: 'tests/providers/rss.provider.test.ts',
+    file: 'apps/api/src/providers/news/rss.provider.ts',
+    edits: [{ find: '  if (!response.ok) {', replace: '  if (false) {' }],
+    expect: 'names an HTTP refusal as one',
+  },
   // ── Controles: o script se vendo falhar ──────────────────────────────────
   {
     id: 'C.01',

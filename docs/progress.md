@@ -9973,6 +9973,36 @@ alarmes de verdade (a coleta degradada, os briefings cortados do item 111).
 o GitHub não promete limitar; a pergunta certa independe da hora em que o
 job roda.
 
+### 113. A TechCrunch volta: o feed é pedido com um User-Agent honesto, e a recusa sai com o nome dela ✅ 2026-12-13
+
+**O sintoma:** a TechCrunch falhou **todo dia desde 14/11/2026** (a última
+coleta boa foi em 13/11), e todo run desde então saiu com "Collection
+degraded" na etapa 1 — o que também esconde, na faixa da `/admin`, as outras
+degradações atrás de uma que se repete. A `SourceHealth` gravava "Invalid
+character in entity name": a frase do parser sobre uma página HTML.
+
+**A causa, medida em 13/12:** o `fetch` saía sem `User-Agent` próprio (o do
+undici é `node`). Sem cabeçalho ou com `node`, a TechCrunch responde **403
+`text/html`**; com um nome de produto e um endereço, **200
+`application/rss+xml`**. E o provider não olhava o status — mandava a página
+de bloqueio ao parser.
+
+- **`FEED_USER_AGENT`** (`providers/news/rss.provider.ts`):
+  `NewraNews/1.0 (+https://newra-news-web.vercel.app/about)`, com um `Accept`
+  de feed. **Honesto de propósito** — nunca um navegador de mentira, e há
+  teste que reprova `Mozilla`/`Chrome` ali. Um veículo que bloqueia leitor
+  de feed declarado está decidindo isso.
+- **Resposta que não é 2xx falha como `HTTP 403 Forbidden`**, antes do
+  parser. A `failureReason` passa a dizer o que aconteceu.
+- **Conferido ao vivo, as onze fontes** pelo próprio provider com o cabeçalho
+  novo: todas responderam (TechCrunch 20 itens), nenhuma passou a recusar.
+- Mutações **A1.149** (o cabeçalho sai) e **A1.150** (o status deixa de ser
+  lido).
+
+**Como saber que funcionou:** a partir do primeiro run depois da promoção, a
+linha da TechCrunch na `SourceHealth` volta a `OK`, e a etapa 1 deixa de
+degradar todo dia.
+
 ## Fase 1 — Setup e Infraestrutura ✅ Concluída em 2026-03-13
 
 ### Checklist do PRD (seção 17)
