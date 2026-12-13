@@ -47,6 +47,7 @@ const CHECK_KEY: Record<string, string> = {
   'envelope-leak': 'security.gates.checks.envelopeLeak',
   language: 'security.gates.checks.language',
   size: 'security.gates.checks.size',
+  truncated: 'security.gates.checks.truncated',
   'instruction-text': 'security.gates.checks.instructionText',
 };
 

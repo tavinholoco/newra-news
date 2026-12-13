@@ -9900,6 +9900,51 @@ seguinte, e a projeção no ritmo de ontem fica abaixo de 450 h junto.
 todo dia, com os números; vermelho nos dias acima dos limiares e verde nos
 outros.
 
+### 111. O portão de saída ganha piso: o briefing cortado no meio da frase não vai mais ao ar ✅ 2026-12-13
+
+**Por que agora:** o levantamento de 13/12/2026, ao o dono voltar ao
+projeto. Desde **01/12** — a data em que o `gemini-2.5-flash` passou a ser
+roteado para o `gemini-3.5-flash-lite` (item 106, reconferido) — o tamanho
+dos briefings caiu pela metade (8–10 mil caracteres em novembro, 4–5 mil em
+dezembro), e **dois foram publicados com ~610 caracteres, parados no meio da
+frase**: 06/12 ("A Austrália segue na vanguarda da fiscal") e 11/12 ("…da
+bolsa e do dólar\n\nNo"); um terceiro, de 07/12, com 3,7 mil, terminava em
+"na redução de". O `modelVersion` gravado seguia dizendo `gemini-2.5-flash`.
+
+**Por que passou:** o portão de saída (6.5) tinha **teto e não piso**. O
+único piso era o de forma do `parseMarkdownResponse` (400 caracteres), e 610
+passa por ele. A causa provável do corte é o provider lendo `parts[0].text`
+de uma resposta que o modelo novo devolve partida — corrigida pelo
+`responseText` do #309. Este item é a rede para a próxima vez, por qualquer
+caminho.
+
+- **`truncated`, o sétimo check do portão de saída**
+  (`providers/ai/output-guard.ts`), **de qualidade** — cai para o Groq uma
+  vez; se o Groq também falhar, o dia fica sem briefing. Duas regras: corpo
+  abaixo de **2.000** caracteres (`MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH`), e
+  corpo que **não termina em pontuação final** (`endsAsCompleteSentence`:
+  `.`, `!`, `?` ou `…`, com aspas, parêntese ou o `**` de uma ênfase depois).
+- **A régua saiu de produção** (Neon, 13/12, os 71 briefings retidos): p5
+  **4.052**, p50 7.832, nenhum abaixo de 4.000 antes de dezembro — o piso é
+  **metade do p5**; e **os três cortados eram os únicos três sem ponto no
+  fim** — os outros 68 terminam em ponto. Os três fins reais viraram casos de
+  teste.
+- **O painel de portões ganhou o rótulo** ("Cortado ou abaixo do piso";
+  `gates-panel.tsx` e os dois dicionários) — a guarda `gate-checks.test.ts`
+  do web cobra um rótulo por check da API.
+- **Os textos de exemplo das suítes cresceram até o tamanho de um briefing**
+  (`output-guard`, `ai`, `prompt-injection`): eram de 330 a 1.058
+  caracteres, um quarto do briefing real mais curto, e o piso os reprovaria
+  por um motivo que não é o que cada teste mede.
+- Mutações **A1.146** (o piso sai) e **A1.147** (a leitura do fim sai).
+
+**Como saber que funcionou:** nenhum briefing com menos de 2.000 caracteres
+ou sem pontuação final daqui em diante (Neon: `length(content)` e o último
+caractere, por dia). Um bloqueio `stage-6.5:truncated` na tabela de falhas da
+`/admin/security` com o Groq entregando é o check fazendo o trabalho; o mesmo
+bloqueio **todo dia** é sinal de que o provider ainda lê a resposta pela
+metade — e aí é o `responseText` que se olha.
+
 ## Fase 1 — Setup e Infraestrutura ✅ Concluída em 2026-03-13
 
 ### Checklist do PRD (seção 17)

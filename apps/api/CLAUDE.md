@@ -1129,6 +1129,17 @@ Regras que não são óbvias no código:
   espanhol 0,018, piso em **0,08**. O teto de tamanho é em caracteres, a
   régua do piso (`briefingChars` já sai no resumo da 9), calibrado como
   p95 × 2 dos retidos.
+- **E há piso desde 13/12/2026 — o check `truncated`.** Desde 01/12 o
+  `gemini-2.5-flash` é roteado para o `gemini-3.5-flash-lite`, o provider lia
+  só a primeira parte da resposta, e **dois briefings foram ao ar com ~610
+  caracteres, parados no meio da frase**. O portão tinha teto e não piso (o
+  único piso era o de forma, 400, do `parseMarkdownResponse`). Hoje reprova,
+  como **qualidade** (cai para o Groq uma vez), o corpo abaixo de **2.000**
+  caracteres (`MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH`, metade do p5 dos 71
+  retidos) e o que **não termina em pontuação final**
+  (`endsAsCompleteSentence`) — os três cortados de dezembro eram os únicos
+  três dos 71 sem ponto no fim. Um dia sem briefing é melhor que uma frase
+  partida na capa e no e-mail.
 - **O que a §13.2 listava e não existe: "ancoragem das fontes".** A
   `BriefingSource` é gravada a partir do **mesmo array** `selected` que foi ao
   modelo; a checagem teria o próprio argumento dos dois lados. E **lista de

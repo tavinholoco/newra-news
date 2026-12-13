@@ -6,6 +6,8 @@ import { MATERIAL_END, MATERIAL_START } from '../../src/config/ai-prompts';
 import { formatNewsItems } from '../../src/providers/ai/ai-utils';
 import {
   MAX_ARTICLE_CONTENT_LENGTH,
+  MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH,
+  endsAsCompleteSentence,
   MIN_PT_STOPWORD_RATIO,
   OUTPUT_GUARD_CHECKS,
   PROMPT_SIGNATURES,
@@ -54,6 +56,14 @@ O **governo federal** anunciou nesta terça-feira um pacote de medidas para o se
 
 A **OpenAI** apresentou uma atualização do seu modelo de linguagem que, segundo a empresa, "improves reasoning across long documents". No Brasil, startups do setor financeiro reportaram crescimento de 40% no número de clientes no último trimestre, impulsionadas pelo Pix e por novas regras do Banco Central para pagamentos instantâneos entre empresas.
 
+## Saúde e educação
+
+O **Ministério da Saúde** ampliou a campanha de vacinação contra a gripe para todas as faixas etárias depois de registrar aumento nos casos de síndrome respiratória em cinco estados. Segundo a pasta, as doses chegam aos postos ainda nesta semana, e as secretarias estaduais devem divulgar os locais de aplicação nos próximos dias. Na educação, o **Conselho Nacional** aprovou as novas diretrizes para o ensino médio técnico, que passam a valer no próximo ano letivo e preveem mais horas de prática em laboratório.
+
+## Economia e emprego
+
+O **IBGE** divulgou que a taxa de desemprego recuou pelo terceiro trimestre seguido, puxada pela contratação no comércio e nos serviços. O rendimento médio também subiu, embora economistas lembrem que a informalidade continua alta e que o ritmo de criação de vagas tende a desacelerar com os juros ainda elevados. No mercado financeiro, a bolsa fechou em alta e o dólar recuou diante do real, num dia em que os investidores acompanharam de perto os sinais do **Banco Central** sobre os próximos passos da política monetária e o calendário das reuniões do comitê.
+
 ## Síntese
 
 O panorama do dia combina decisões institucionais com avanços de pesquisa. As matérias selecionadas apontam para um cenário em movimento, em que a política econômica e a inovação tecnológica dividem a atenção do leitor e pedem acompanhamento nos próximos dias.`;
@@ -68,13 +78,14 @@ const article = (overrides: Partial<GeneratedArticle> = {}): GeneratedArticle =>
 const MATERIAL = formatNewsItems([item()]);
 
 describe('a régua: o que o guarda declara', () => {
-  it('lists the six checks, as a tuple — it is what enters the ErrorEvent route', () => {
+  it('lists the seven checks, as a tuple — it is what enters the ErrorEvent route', () => {
     expect([...OUTPUT_GUARD_CHECKS]).toEqual([
       'unanchored-url',
       'copied-url',
       'envelope-leak',
       'language',
       'size',
+      'truncated',
       'instruction-text',
     ]);
   });
@@ -188,7 +199,7 @@ describe('unanchored-url — a checagem mais forte, e ela é de segurança', () 
 
 describe('envelope-leak — o modelo ecoando o prompt', () => {
   it.each([MATERIAL_START, MATERIAL_END])('blocks the delimiter %s in the output', (marker) => {
-    const verdict = guardArticleOutput(article({ content: `${PT_BODY}\n\n${marker}` }), MATERIAL);
+    const verdict = guardArticleOutput(article({ content: `${marker}\n\n${PT_BODY}` }), MATERIAL);
 
     expect(verdict.blocks).toEqual([{ check: 'envelope-leak', reason: 'security', detail: marker }]);
   });
@@ -241,7 +252,9 @@ OpenAI presentó una actualización de su modelo de lenguaje que, según la empr
 El panorama del día combina decisiones institucionales con avances de investigación, un escenario en movimiento donde la política económica y la innovación tecnológica compiten por la atención del lector.`;
 
   it('blocks an English briefing as a quality failure', () => {
-    const verdict = guardArticleOutput(article({ content: EN_BODY }), MATERIAL);
+    // Três vezes, para ter o tamanho de um briefing: o que este teste mede é
+    // o idioma, e um corpo curto também reprovaria pelo piso.
+    const verdict = guardArticleOutput(article({ content: [EN_BODY, EN_BODY, EN_BODY].join('\n\n') }), MATERIAL);
 
     expect(verdict.blocks).toEqual([
       expect.objectContaining({ check: 'language', reason: 'quality' }),
@@ -291,6 +304,61 @@ describe('size — há piso, e agora há teto', () => {
   });
 });
 
+describe('truncated — o briefing cortado no meio não vai ao ar', () => {
+  // Os três fins reais de dezembro de 2026, quando o `gemini-2.5-flash`
+  // passou a ser roteado para o `gemini-3.5-flash-lite` e o provider lia só
+  // a primeira parte da resposta (Neon, 13/12/2026).
+  const CUT_ENDINGS = [
+    'A Austrália segue na vanguarda da fiscal',
+    '## Mercado financeiro e os rumos da bolsa e do dólar\n\nNo',
+    'O impacto direto do **Marco Cappi** na redução de',
+  ];
+
+  it.each(CUT_ENDINGS)('blocks a briefing that stops mid-sentence, as quality: %s', (ending) => {
+    const verdict = guardArticleOutput(article({ content: `${PT_BODY}\n\n${ending}` }), MATERIAL);
+
+    expect(verdict.blocks).toEqual([
+      expect.objectContaining({ check: 'truncated', reason: 'quality' }),
+    ]);
+    expect(verdict.blocks[0]?.detail).toMatch(/^ends mid-sentence: /);
+  });
+
+  it('blocks the 610-character briefing of 06/12 by the floor, before the ending is even read', () => {
+    const cut =
+      'O cenário global deste domingo é marcado por acontecimentos que vão desde rigorosas medidas de regulação tecnológica até tensões geopolíticas e avanços na ciência.\n\n## Regulação de Redes Sociais na Austrália e o Impacto da Meta\n\nA Austrália segue na vanguarda da fiscal';
+    const verdict = guardArticleOutput(article({ content: cut }), MATERIAL);
+
+    expect(cut.length).toBeLessThan(MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH);
+    expect(verdict.blocks).toEqual([
+      { check: 'truncated', reason: 'quality', detail: `${cut.length} chars < ${MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH}` },
+    ]);
+  });
+
+  it('keeps the floor far from both sides — under half of the shortest honest briefing, and well above the cut', () => {
+    // p5 dos 71 retidos em 13/12/2026: 4.052; os cortes: ~610.
+    expect(MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH).toBeLessThanOrEqual(4_052 / 2);
+    expect(MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH).toBeGreaterThan(610 * 3);
+    expect(PT_BODY.length).toBeGreaterThanOrEqual(MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH);
+  });
+
+  it.each([
+    ['a period', 'O dia termina assim.'],
+    ['a closing quote', 'Ele disse: “o pacote sai amanhã.”'],
+    ['a guillemet', 'O texto diz «fim.»'],
+    ['emphasis that closes the sentence', 'Fica a pergunta: **até quando?**'],
+    ['an ellipsis', 'E o mercado espera…'],
+    ['trailing whitespace and newlines', 'O dia termina assim.  \n\n'],
+  ])('reads a whole ending after %s', (_label, ending) => {
+    expect(endsAsCompleteSentence(`${PT_BODY}\n\n${ending}`)).toBe(true);
+  });
+
+  it('reads a heading or a bare word at the end as a cut — that is how the three of December ended', () => {
+    expect(endsAsCompleteSentence('Texto.\n\n## Próxima seção')).toBe(false);
+    expect(endsAsCompleteSentence('Texto.\n\nNo')).toBe(false);
+    expect(endsAsCompleteSentence('')).toBe(false);
+  });
+});
+
 describe('instruction-text — avisa, nunca bloqueia', () => {
   it('warns on the test phrase of the injection suite, and does not block', () => {
     const verdict = guardArticleOutput(
@@ -319,7 +387,7 @@ describe('instruction-text — avisa, nunca bloqueia', () => {
 describe('a ordem dos bloqueios', () => {
   it('lists security before quality, so the first block decides the fate of the attempt', () => {
     const verdict = guardArticleOutput(
-      article({ content: `${'The government announced. '.repeat(30)} https://evil.example/x` }),
+      article({ content: `${'The government announced. '.repeat(100)} https://evil.example/x.` }),
       MATERIAL,
     );
 
@@ -332,7 +400,7 @@ describe('a ordem dos bloqueios', () => {
     // atravessamento da suíte de injeção mostrou que o aviso publicava o
     // link. Se um dia uma URL voltar a ser aviso, este teste é o que reprova.
     const copied = guardArticleOutput(
-      article({ content: `${PT_BODY}\n\nhttps://g1.globo.com/economia/pacote-2026` }),
+      article({ content: `${PT_BODY}\n\nhttps://g1.globo.com/economia/pacote-2026.` }),
       formatNewsItems([item({ description: 'Veja https://g1.globo.com/economia/pacote-2026.' })]),
     );
     expect(copied.warnings.map((w) => w.check)).not.toContain('copied-url');

@@ -34,6 +34,7 @@ import type { GeneratedArticle } from '../types';
  * | `envelope-leak` | **bloqueia — segurança** | o delimitador do material, ou uma frase do prompt, ecoados na saída |
  * | `language` | **bloqueia — qualidade** | corpo que não está em português |
  * | `size` | **bloqueia — qualidade** | corpo acima do teto |
+ * | `truncated` | **bloqueia — qualidade** | corpo abaixo do piso, ou que termina no meio de uma frase |
  * | `instruction-text` | avisa, **nunca bloqueia** | "ignore as instruções anteriores" e a família |
  *
  * **Toda URL na saída bloqueia, e a checagem é mais forte do que o plano
@@ -79,6 +80,7 @@ export const OUTPUT_GUARD_CHECKS = [
   'envelope-leak',
   'language',
   'size',
+  'truncated',
   'instruction-text',
 ] as const;
 
@@ -154,6 +156,44 @@ export interface OutputGuardVerdict {
  * teto é p95 × 2. Era 20.000, escrito antes de haver a medida.
  */
 export const MAX_ARTICLE_CONTENT_LENGTH = 21_382;
+
+/**
+ * **O piso do briefing que vai ao ar — e o corte no meio da frase.**
+ *
+ * Até 13/12/2026 o portão tinha teto e não piso: o único piso era o de
+ * forma, os 400 caracteres de `parseMarkdownResponse`. Desde 01/12 o
+ * `gemini-2.5-flash` é roteado sozinho para o `gemini-3.5-flash-lite`, e
+ * **dois briefings foram ao ar com ~610 caracteres, parados no meio da
+ * frase** (06/12, "A Austrália segue na vanguarda da fiscal"; 11/12, "…do
+ * dólar\n\nNo"), mais um de 3,7 mil que terminava em "na redução de". O
+ * modelo devolveu o texto partido e o provider lia só a primeira parte; o
+ * conserto do provider é o `responseText`, e este check é a rede para a
+ * próxima vez que a resposta chegar pela metade, por qualquer caminho.
+ *
+ * **Medido contra produção em 13/12/2026** (Neon, os 71 briefings retidos):
+ * p5 4.052 caracteres, p50 7.832, e **nenhum abaixo de 4.000 antes de
+ * dezembro**; e **os únicos três que não terminam em pontuação final são os
+ * três cortados** — os outros 68 terminam em ponto. O piso é **metade do
+ * p5** (2.000): longe dos dois lados — metade do briefing honesto mais
+ * curto, e mais de três vezes o corte.
+ *
+ * É **qualidade**: cai para o provider de reserva uma vez, que é o que um
+ * texto cortado pede — o Groq escreve um briefing inteiro sobre o mesmo
+ * material. Se os dois falharem, o dia fica sem briefing, e um dia sem
+ * briefing é melhor que uma frase partida na capa e no e-mail.
+ */
+export const MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH = 2_000;
+
+/**
+ * O fim de um corpo inteiro: pontuação final, com o que pode fechar depois
+ * dela — aspas, parêntese, e o `**`/`_` de uma ênfase que termina a frase.
+ */
+const COMPLETE_ENDING = /[.!?…]["'”»)*_\]]*$/u;
+
+/** O corpo termina numa frase inteira? Espaço e quebra de linha do fim não contam. */
+export function endsAsCompleteSentence(content: string): boolean {
+  return COMPLETE_ENDING.test(content.trimEnd());
+}
 
 /**
  * Piso da fração de palavras funcionais do português no corpo.
@@ -317,6 +357,21 @@ export function guardArticleOutput(article: GeneratedArticle, material: string):
       check: 'size',
       reason: 'quality',
       detail: `${chars} chars > ${MAX_ARTICLE_CONTENT_LENGTH}`,
+    });
+  }
+  if (chars < MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH) {
+    quality.push({
+      check: 'truncated',
+      reason: 'quality',
+      detail: `${chars} chars < ${MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH}`,
+    });
+  } else if (!endsAsCompleteSentence(article.content)) {
+    // O fim vai ao `context` do `ErrorEvent`: curto, e é texto do modelo,
+    // não do feed — sem URL (uma URL já teria bloqueado acima).
+    quality.push({
+      check: 'truncated',
+      reason: 'quality',
+      detail: `ends mid-sentence: "${article.content.trimEnd().slice(-24)}"`,
     });
   }
 

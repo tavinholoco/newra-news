@@ -1824,6 +1824,24 @@ const MUTATIONS = [
     ],
     expect: 'asks both Homes, the health, the latest briefing, the hours and the login probe',
   },
+  {
+    id: 'A1.146',
+    what: 'o portão de saída perde o piso de publicação — o briefing de 610 caracteres de 06/12 vai ao ar',
+    pkg: 'api',
+    test: 'tests/providers/output-guard.test.ts',
+    file: 'apps/api/src/providers/ai/output-guard.ts',
+    edits: [{ find: 'if (chars < MIN_ARTICLE_CONTENT_LENGTH_TO_PUBLISH) {', replace: 'if (false) {' }],
+    expect: 'blocks the 610-character briefing of 06/12 by the floor',
+  },
+  {
+    id: 'A1.147',
+    what: 'o portão de saída deixa de ler o fim do corpo — o briefing parado no meio da frase vai ao ar',
+    pkg: 'api',
+    test: 'tests/providers/output-guard.test.ts',
+    file: 'apps/api/src/providers/ai/output-guard.ts',
+    edits: [{ find: '} else if (!endsAsCompleteSentence(article.content)) {', replace: '} else if (false) {' }],
+    expect: 'blocks a briefing that stops mid-sentence',
+  },
   // ── Controles: o script se vendo falhar ──────────────────────────────────
   {
     id: 'C.01',
