@@ -9875,26 +9875,30 @@ linha dos 10 h da série da `/admin`) ou se **o mês passa de 450 h** (deixa
 - **O Heartbeat ganhou a pergunta `hours`**, pedida só com a API já
   acordada (não acorda nada), pulada quando ela não respondeu (uma causa, uma
   linha). O resumo diz os números todo dia (`ontem 4,0 h; mês 30,0 h, ~124 h
-  no ritmo de ontem`), e a ação da falha diz onde olhar (o log de CDN, o
+  no ritmo do mês`), e a ação da falha diz onde olhar (o log de CDN, o
   `robots.txt`, o Billing).
-- **A projeção é "no ritmo de ontem"**, e não a média do mês: o que já foi
-  gasto, mais as horas que faltam ao ritmo do último dia inteiro. **Esta é a
-  parte do desenho que é minha e o dono confere no PR:** com os números de
-  novembro, a média do mês (a conta do arco da `/admin`) manteria o alarme
-  vermelho por ~10 dias depois de o `robots.txt` resolver — em 13/11, ~678 h
-  pela média contra ~346 h no ritmo de ontem —, e e-mail diário sobre o que já
-  foi consertado ensina a ignorar o e-mail. O "ontem > 10 h" pega o ritmo; a
-  projeção pega o mês que já gastou demais.
+- **A projeção é a média do mês — decidido pelo dono em 13/12/2026**: horas
+  usadas ÷ horas decorridas × horas do mês, a conta do ritmo do arco da
+  `/admin` (`planPace`), calada antes de 24 h de mês
+  (`MIN_PROJECTION_ELAPSED_HOURS`). O PR propunha "no ritmo de ontem", e o
+  dono escolheu a média: o e-mail e a tela dizem o mesmo número. **O custo,
+  sabido e aceito:** a média carrega os dias ruins, então depois de corrigida
+  a causa o alarme segue vermelho até ela descer — com os números de
+  novembro (294 h em 13/11, 3 h/dia dali em diante), ~694 h em 13/11 e abaixo
+  de 450 h só em 22/11. Nesses dias o "ontem acima de 10 h" já está verde, e é
+  ele que diz se a causa ainda está lá.
 - Guardas: a matriz de autorização (pública), a `docs/api.md`, o contrato de
   tipos (exceção: quem lê é o batimento, que não importa nada do projeto), a
   rota, a leitura (ontem pela chave, o dia sem linha como zero, a virada do
-  mês), e no batimento os dois limiares, o dia normal, a projeção de 13/11, a
-  rota sem leitura e a pergunta pulada sem API. Mutação **A1.145**.
+  mês), e no batimento os dois limiares, o dia normal, a projeção de 13/11 e
+  de 22/11, o silêncio antes de 24 h de mês, a rota sem leitura e a pergunta
+  pulada sem API. Mutação **A1.145**.
 
 **O que esperar:** o primeiro batimento depois da promoção **deve reprovar** se
 os robôs ainda estiverem na véspera (ontem acima de 10 h) — é o alarme
 funcionando. Com o item 105 no ar, o "ontem" cai abaixo de 10 h no dia
-seguinte, e a projeção no ritmo de ontem fica abaixo de 450 h junto.
+seguinte; a projeção do mês segue vermelha até a média descer abaixo de
+450 h — num mês que já gastou demais, isso leva dias, e é o custo aceito.
 
 **Como saber que funcionou:** a linha `hours` no resumo do job do Heartbeat
 todo dia, com os números; vermelho nos dias acima dos limiares e verde nos

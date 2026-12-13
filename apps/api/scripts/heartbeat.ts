@@ -38,8 +38,8 @@ import { appendFileSync } from 'node:fs';
  *    as horas subiram de ~5 para 22–24 por dia em 02/11, com robôs
  *    regenerando `/news/[id]`, e ninguém soube por nove dias: o número morava
  *    só na `/admin`. Reprova se ontem passou de {@link HOURS_YESTERDAY_LIMIT} h
- *    ou se o mês, no ritmo de ontem, passa de {@link HOURS_MONTH_LIMIT} h
- *    (limiares do dono). A leitura é `GET /api/health/hours`, pública, e só é
+ *    ou se o mês, no ritmo do mês, passa de {@link HOURS_MONTH_LIMIT} h
+ *    (limiares e conta do dono). A leitura é `GET /api/health/hours`, pública, e só é
  *    pedida com a API já acordada;
  * 7. **o próprio batimento continua agendado** — o GitHub desliga workflow
  *    agendado de repositório público depois de 60 dias sem atividade, e o
@@ -231,19 +231,32 @@ function hoursReading(probe: Probe | null): HoursReading | null {
 }
 
 /**
- * **O mês no ritmo de ontem**: o que já foi gasto, mais as horas que faltam no
- * mês ao ritmo do último dia inteiro. E não a média do mês até aqui (a conta do
- * arco da `/admin`): a média carrega os dias ruins já passados, e depois de
- * corrigida a causa ela leva semanas para descer — com os números de novembro
- * de 2026, o alarme continuaria vermelho por ~10 dias sobre um problema
- * resolvido, e e-mail diário sobre o que já foi consertado ensina a ignorar o
- * e-mail. O que já foi gasto não volta; o que importa é onde o mês termina se
- * nada mudar.
+ * Abaixo disto de mês decorrido a projeção se cala — o `PACE_MIN_ELAPSED_HOURS`
+ * da `/admin` (`apps/web/lib/saturation.ts`): com poucas horas de amostra, uma
+ * acordada de 1 h no dia 1º projetaria o mês inteiro ligado (armadilha 24).
  */
-export function projectMonthHours(reading: HoursReading, now: Date): number {
+export const MIN_PROJECTION_ELAPSED_HOURS = 24;
+
+/**
+ * **O mês no ritmo do mês**: as horas usadas ÷ as horas decorridas × as horas
+ * do mês — a mesma conta do ritmo do arco da `/admin` (`planPace`, na parte
+ * desta API), calada antes de {@link MIN_PROJECTION_ELAPSED_HOURS} h. O
+ * e-mail e a tela dizem o mesmo número.
+ *
+ * **Decisão do dono em 13/12/2026**, contra a proposta do PR de projetar no
+ * ritmo de ontem. O custo é sabido e aceito: a média carrega os dias ruins já
+ * passados, então depois de corrigida a causa o alarme segue vermelho até a
+ * média descer — com os números de novembro de 2026 (294 h em 13/11, 3 h/dia
+ * dali em diante), de ~13/11 a ~21/11. O "ontem acima de 10 h" é quem diz se
+ * a causa ainda está lá.
+ */
+export function projectMonthHours(reading: HoursReading, now: Date): number | null {
+  const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
   const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
-  const remainingHours = Math.max(0, (nextMonth - now.getTime()) / 3_600_000);
-  return reading.month.seconds / 3600 + (reading.yesterday.seconds / 3600 / 24) * remainingHours;
+  const elapsedHours = (now.getTime() - monthStart) / 3_600_000;
+  if (elapsedHours < MIN_PROJECTION_ELAPSED_HOURS) return null;
+  const hoursInMonth = (nextMonth - monthStart) / 3_600_000;
+  return (reading.month.seconds / 3600 / elapsedHours) * hoursInMonth;
 }
 
 const hoursText = (hours: number) => `${hours.toFixed(1).replace('.', ',')} h`;
@@ -406,10 +419,14 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
       if (yesterday > HOURS_YESTERDAY_LIMIT) {
         over.push(`ontem (${reading.yesterday.date}) ${hoursText(yesterday)}, acima de ${HOURS_YESTERDAY_LIMIT} h`);
       }
-      if (projected > HOURS_MONTH_LIMIT) {
-        over.push(`o mês termina em ~${Math.round(projected)} h no ritmo de ontem, acima de ${HOURS_MONTH_LIMIT} h`);
+      if (projected !== null && projected > HOURS_MONTH_LIMIT) {
+        over.push(`o mês termina em ~${Math.round(projected)} h no ritmo do mês, acima de ${HOURS_MONTH_LIMIT} h`);
       }
-      const facts = `ontem ${hoursText(yesterday)}; mês ${hoursText(month)}, ~${Math.round(projected)} h no ritmo de ontem`;
+      const pace =
+        projected === null
+          ? `sem projeção antes de ${MIN_PROJECTION_ELAPSED_HOURS} h de mês`
+          : `~${Math.round(projected)} h no ritmo do mês`;
+      const facts = `ontem ${hoursText(yesterday)}; mês ${hoursText(month)}, ${pace}`;
       checks.push(
         over.length === 0
           ? { id: 'hours', state: 'ok', summary: facts }

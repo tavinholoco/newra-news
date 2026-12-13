@@ -884,7 +884,8 @@ segredo — que é o defeito que a sonda existe para ver.
 11/11/2026). As horas subiram de ~5 para 22–24 por dia em 02/11 — robôs
 regenerando `/news/[id]` — e ninguém soube por nove dias: o número morava só na
 `/admin`. O batimento diário lê esta rota e reprova (o e-mail) se **ontem**
-passou de 10 h ou se o mês, no ritmo de ontem, termina acima de 450 h.
+passou de 10 h ou se o mês, no ritmo do mês (horas usadas ÷ horas decorridas ×
+horas do mês, a conta do arco da `/admin`), termina acima de 450 h.
 
 **Auth:** nenhuma — as horas de instância não são dado sensível, e o batimento
 roda sem segredo. **Rate limit:** 10 req/min. Vai ao banco (duas consultas, pela
