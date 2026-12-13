@@ -29,7 +29,8 @@
   de ação de 11/11/2026): ontem (o último dia inteiro) e o mês até agora, em
   segundos do `DailyUptime`. **Pública** (as horas não são sensíveis, e o
   batimento roda sem segredo), 10/min. A conta é do batimento: reprova se ontem
-  passou de 10 h ou se o mês, **no ritmo de ontem**, passa de 450 h (limiares
+  passou de 10 h ou se o mês, **no ritmo do mês** (a conta do arco da `/admin`,
+  decisão de 13/12/2026), passa de 450 h (limiares
   do dono). As horas subiram de ~5 para 22–24 por dia em 02/11 e ninguém soube
   por nove dias — o número morava só na `/admin`
 - GET /api/news — listar notícias (paginado; filtros: categoria, busca, dia

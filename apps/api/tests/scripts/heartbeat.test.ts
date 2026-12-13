@@ -8,6 +8,7 @@ import {
   briefingDayFor,
   HOURS_MONTH_LIMIT,
   HOURS_YESTERDAY_LIMIT,
+  MIN_PROJECTION_ELAPSED_HOURS,
   evaluate,
   main,
   observe,
@@ -102,7 +103,7 @@ describe('o veredito', () => {
    * **As horas da API** — P7 do plano de ação de 11/11/2026. As horas
    * subiram de ~5 para 22–24 por dia em 02/11 e ninguém soube por nove dias.
    * Limiares do dono: ontem acima de 10 h, ou o mês acima de 450 h no ritmo
-   * de ontem.
+   * do mês — a conta do arco da `/admin` (decisão de 13/12/2026).
    */
   it('the owner thresholds: 10 h yesterday, 450 h in the month', () => {
     expect(HOURS_YESTERDAY_LIMIT).toBe(10);
@@ -117,36 +118,56 @@ describe('o veredito', () => {
     expect(hours?.action).toMatch(/robots\.txt/);
   });
 
-  it('fails when the month, at yesterday pace, ends past 450 h — even with a day under 10 h', () => {
-    // 08/10 12:41 UTC: faltam ~563 h no mês; 9 h/dia somam ~211 h a 260 já gastas.
-    const hours = evaluate(healthy({ hours: hoursWith(9, 260) })).checks.find((c) => c.id === 'hours');
+  it('fails when the month, at the month pace, ends past 450 h — even with a day under 10 h', () => {
+    // 08/10 12:41 UTC: 180,7 h de mês decorridas; 120 h usadas × 744 / 180,7.
+    const hours = evaluate(healthy({ hours: hoursWith(9, 120) })).checks.find((c) => c.id === 'hours');
 
     expect(hours?.state).toBe('fail');
     expect(hours?.summary).not.toMatch(/acima de 10 h/);
-    expect(hours?.summary).toMatch(/o mês termina em ~471 h no ritmo de ontem, acima de 450 h/);
+    expect(hours?.summary).toMatch(/o mês termina em ~494 h no ritmo do mês, acima de 450 h/);
   });
 
   it('passes, with the numbers, on a normal day', () => {
     const hours = evaluate(healthy()).checks.find((c) => c.id === 'hours');
 
     expect(hours?.state).toBe('ok');
-    expect(hours?.summary).toBe('ontem 4,0 h; mês 30,0 h, ~124 h no ritmo de ontem');
+    expect(hours?.summary).toBe('ontem 4,0 h; mês 30,0 h, ~124 h no ritmo do mês');
   });
 
-  it('projects at yesterday pace, so a fixed cause stops the e-mail the next day', () => {
-    // 13/11 com o mês já em 294 h (os robôs) e ontem em 3 h (o robots.txt no
-    // ar): a média do mês projetaria ~678 h e o alarme seguiria vermelho por
-    // dez dias; no ritmo de ontem o mês termina em ~346 h.
+  it('projects at the month pace — the /admin arc account — and stays red until the average comes down', () => {
+    // Decisão do dono em 13/12/2026. 13/11 com o mês já em 294 h (os robôs) e
+    // ontem em 3 h (o robots.txt no ar): 294 / 305 h decorridas × 720 h. O
+    // custo aceito é este — o "ontem" já está verde e o mês segue vermelho.
     const now = new Date('2026-11-13T17:00:00.000Z');
     const reading = {
       yesterday: { date: '2026-11-12', seconds: 3 * 3600 },
       month: { start: '2026-11-01', seconds: 294 * 3600 },
     };
 
-    expect(Math.round(projectMonthHours(reading, now))).toBe(346);
-    expect(evaluate(healthy({ now, hours: hoursWith(3, 294) })).checks.find((c) => c.id === 'hours')?.state).toBe(
-      'ok',
+    expect(Math.round(projectMonthHours(reading, now) ?? 0)).toBe(694);
+    const hours = evaluate(healthy({ now, hours: hoursWith(3, 294) })).checks.find((c) => c.id === 'hours');
+    expect(hours?.state).toBe('fail');
+    expect(hours?.summary).not.toMatch(/acima de 10 h/);
+
+    // A 3 h/dia, a média passa abaixo de 450 h em 22/11: 321 / 521 × 720.
+    const later = new Date('2026-11-22T17:00:00.000Z');
+    expect(Math.round(projectMonthHours({ ...reading, month: { ...reading.month, seconds: 321 * 3600 } }, later) ?? 0)).toBe(
+      444,
     );
+  });
+
+  it('stays quiet about the month before 24 h of it — one wake-up on the 1st is not a month', () => {
+    expect(MIN_PROJECTION_ELAPSED_HOURS).toBe(24);
+    const now = new Date('2026-11-01T17:00:00.000Z');
+    const reading = {
+      yesterday: { date: '2026-10-31', seconds: 4 * 3600 },
+      month: { start: '2026-11-01', seconds: 17 * 3600 },
+    };
+
+    expect(projectMonthHours(reading, now)).toBeNull();
+    const hours = evaluate(healthy({ now, hours: hoursWith(4, 17) })).checks.find((c) => c.id === 'hours');
+    expect(hours?.state).toBe('ok');
+    expect(hours?.summary).toBe('ontem 4,0 h; mês 17,0 h, sem projeção antes de 24 h de mês');
   });
 
   it('fails when the hours route does not answer with the reading', () => {
