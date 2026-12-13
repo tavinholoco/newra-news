@@ -9875,26 +9875,30 @@ linha dos 10 h da série da `/admin`) ou se **o mês passa de 450 h** (deixa
 - **O Heartbeat ganhou a pergunta `hours`**, pedida só com a API já
   acordada (não acorda nada), pulada quando ela não respondeu (uma causa, uma
   linha). O resumo diz os números todo dia (`ontem 4,0 h; mês 30,0 h, ~124 h
-  no ritmo de ontem`), e a ação da falha diz onde olhar (o log de CDN, o
+  no ritmo do mês`), e a ação da falha diz onde olhar (o log de CDN, o
   `robots.txt`, o Billing).
-- **A projeção é "no ritmo de ontem"**, e não a média do mês: o que já foi
-  gasto, mais as horas que faltam ao ritmo do último dia inteiro. **Esta é a
-  parte do desenho que é minha e o dono confere no PR:** com os números de
-  novembro, a média do mês (a conta do arco da `/admin`) manteria o alarme
-  vermelho por ~10 dias depois de o `robots.txt` resolver — em 13/11, ~678 h
-  pela média contra ~346 h no ritmo de ontem —, e e-mail diário sobre o que já
-  foi consertado ensina a ignorar o e-mail. O "ontem > 10 h" pega o ritmo; a
-  projeção pega o mês que já gastou demais.
+- **A projeção é a média do mês — decidido pelo dono em 13/12/2026**: horas
+  usadas ÷ horas decorridas × horas do mês, a conta do ritmo do arco da
+  `/admin` (`planPace`), calada antes de 24 h de mês
+  (`MIN_PROJECTION_ELAPSED_HOURS`). O PR propunha "no ritmo de ontem", e o
+  dono escolheu a média: o e-mail e a tela dizem o mesmo número. **O custo,
+  sabido e aceito:** a média carrega os dias ruins, então depois de corrigida
+  a causa o alarme segue vermelho até ela descer — com os números de
+  novembro (294 h em 13/11, 3 h/dia dali em diante), ~694 h em 13/11 e abaixo
+  de 450 h só em 22/11. Nesses dias o "ontem acima de 10 h" já está verde, e é
+  ele que diz se a causa ainda está lá.
 - Guardas: a matriz de autorização (pública), a `docs/api.md`, o contrato de
   tipos (exceção: quem lê é o batimento, que não importa nada do projeto), a
   rota, a leitura (ontem pela chave, o dia sem linha como zero, a virada do
-  mês), e no batimento os dois limiares, o dia normal, a projeção de 13/11, a
-  rota sem leitura e a pergunta pulada sem API. Mutação **A1.145**.
+  mês), e no batimento os dois limiares, o dia normal, a projeção de 13/11 e
+  de 22/11, o silêncio antes de 24 h de mês, a rota sem leitura e a pergunta
+  pulada sem API. Mutação **A1.145**.
 
 **O que esperar:** o primeiro batimento depois da promoção **deve reprovar** se
 os robôs ainda estiverem na véspera (ontem acima de 10 h) — é o alarme
 funcionando. Com o item 105 no ar, o "ontem" cai abaixo de 10 h no dia
-seguinte, e a projeção no ritmo de ontem fica abaixo de 450 h junto.
+seguinte; a projeção do mês segue vermelha até a média descer abaixo de
+450 h — num mês que já gastou demais, isso leva dias, e é o custo aceito.
 
 **Como saber que funcionou:** a linha `hours` no resumo do job do Heartbeat
 todo dia, com os números; vermelho nos dias acima dos limiares e verde nos
@@ -9944,6 +9948,31 @@ caractere, por dia). Um bloqueio `stage-6.5:truncated` na tabela de falhas da
 `/admin/security` com o Groq entregando é o check fazendo o trabalho; o mesmo
 bloqueio **todo dia** é sinal de que o provider ainda lê a resposta pela
 metade — e aí é o `responseText` que se olha.
+
+### 114. Três advisories do `cross-spawn` fecharam o CI de toda branch — corrigidas no lockfile, sem aceite ✅ 2026-12-13
+
+**Por que agora:** GHSA-ghv9-86vm-4v8m (*critical*, publicada em 01/12) e
+GHSA-m6qr-m48x-3xhh e GHSA-w3gc-668g-rf8f (*high*, 04/12) reprovaram o
+`pnpm audit --audit-level=high --prod` de **oito dos nove PRs** do plano de
+ação de novembro (#309–#313, #316–#318) sem que nenhum mexesse em
+dependência — o mesmo lockfile, a mesma reprovação. O #308 só passou porque
+o CI dele rodou antes de 01/12.
+
+- **O caminho e o alcance:** `@fastify/swagger-ui` → `@fastify/static` →
+  `glob@10.5.0` → `foreground-child@3.3.1` → `cross-spawn@7.0.6`. As três
+  são injeção de comando ou de argumento **só no Windows**, ao disparar
+  processo filho; a API roda no Linux do Render, e a UI do Swagger não é
+  registrada em produção desde a Fase 9 (`isDocsUiEnabled`). Alcance zero —
+  mas a correção cabe na faixa do pai (`foreground-child` pede `^7.0.6`),
+  então não há o que aceitar, como no item 89.
+- **A correção:** `"cross-spawn@7": "^7.1.2"` em `pnpm.overrides` (a 7.1.1
+  fecha as três; a 7.1.2 é de 29/11). As 44 ocorrências da árvore ficam em
+  7.1.2. `pnpm audit --audit-level=high --prod` sai 0: 22 *high* e 3
+  *critical*, todas na lista aceita.
+- **O mesmo commit já estava no #318** (`8c8844f`, verde no CI), e por isso
+  só destravava a ele. Aqui ele vai sozinho para a `dev`; os outros PRs o
+  recebem quando a `dev` for mergeada neles, e o #318 casa sem conflito.
+- Guardas de build e de segurança da API: 288/288.
 
 ## Fase 1 — Setup e Infraestrutura ✅ Concluída em 2026-03-13
 
