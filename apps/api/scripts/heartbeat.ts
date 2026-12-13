@@ -34,7 +34,14 @@ import { appendFileSync } from 'node:fs';
  *    comprometida uma sessão de admin. O defeito que eles pegariam — a API
  *    recusar a assinatura da Vercel, todo leitor logado em 401 — chega aqui
  *    sem segredo nenhum: é lido do cache da Vercel, e não acorda a API;
- * 6. **o próprio batimento continua agendado** — o GitHub desliga workflow
+ * 6. **as horas da API cabem no plano** (P7 do plano de ação de 11/11/2026) —
+ *    as horas subiram de ~5 para 22–24 por dia em 02/11, com robôs
+ *    regenerando `/news/[id]`, e ninguém soube por nove dias: o número morava
+ *    só na `/admin`. Reprova se ontem passou de {@link HOURS_YESTERDAY_LIMIT} h
+ *    ou se o mês, no ritmo do mês, passa de {@link HOURS_MONTH_LIMIT} h
+ *    (limiares e conta do dono). A leitura é `GET /api/health/hours`, pública, e só é
+ *    pedida com a API já acordada;
+ * 7. **o próprio batimento continua agendado** — o GitHub desliga workflow
  *    agendado de repositório público depois de 60 dias sem atividade, e o
  *    batimento não conta como atividade. O aviso sai aos 45.
  *
@@ -77,10 +84,48 @@ export const API_RETRY_PAUSE_MS = 15_000;
  */
 export const ACTIVITY_WARN_DAYS = 45;
 
+/**
+ * As horas de **ontem** acima disto reprovam — decisão do dono em 11/11/2026, a
+ * mesma linha dos 10 h que a série da `/admin` (13.9) desenha. Um dia normal,
+ * com a API dormindo entre os runs, fica em 0,5–7 h; acima de 10 é robô ou
+ * algo mantendo a instância acordada.
+ */
+export const HOURS_YESTERDAY_LIMIT = 10;
+
+/**
+ * A projeção do mês acima disto reprova — decisão do dono em 11/11/2026. As 750
+ * h do plano free são do **workspace**, que o `NetsheetEngine` divide; 450 para
+ * esta API deixa ~300 para o outro serviço.
+ */
+export const HOURS_MONTH_LIMIT = 450;
+
 /** Folga para dizer que a sonda acordou a API: o processo nasceu durante a espera. */
 const WOKE_SLACK_MS = 15_000;
 
 const DAY_MS = 86_400_000;
+
+/**
+ * **A hora UTC a partir da qual o briefing de hoje já devia existir.**
+ *
+ * O batimento é agendado para 12:40 UTC, mas o `schedule` do GitHub atrasa —
+ * e em dezembro de 2026 ele passou a rodar entre 03:00 e 06:00 UTC **do dia
+ * seguinte**, horas antes do cron das ~11:00–11:31 UTC. Perguntando pelo
+ * briefing de "hoje" pelo relógio do runner, 8 dos 12 batimentos de 01 a
+ * 13/12 reprovaram com "o briefing mais novo é de ontem" num dia em que o
+ * pipeline tinha rodado — e um e-mail que chega todo dia por nada é um
+ * e-mail que se aprende a ignorar. Antes desta hora, o dia esperado é o de
+ * ontem; o cron dispara até 11:31 e o run leva ~2 min, então 12:00 deixa
+ * folga sem esconder um dia perdido por mais de meio dia.
+ */
+export const BRIEFING_DUE_UTC_HOUR = 12;
+
+/** O dia UTC cujo briefing já devia estar no ar em `now`. */
+export function briefingDayFor(now: Date): string {
+  const due = new Date(now);
+  due.setUTCHours(BRIEFING_DUE_UTC_HOUR, 0, 0, 0);
+  const day = now.getTime() < due.getTime() ? new Date(now.getTime() - DAY_MS) : now;
+  return day.toISOString().slice(0, 10);
+}
 
 export interface Probe {
   /** `null` quando não houve resposta (timeout ou transporte). */
@@ -100,11 +145,21 @@ export interface Observation {
   latest: Probe | null;
   /** A rota `/api/health/auth` do **site** — o resultado da sonda do cron. */
   authProbe: Probe | null;
+  /** `GET /api/health/hours` da API — `null` quando a API não respondeu. */
+  hours: Probe | null;
   /** O `pushed_at` do repositório, ou `null` fora do GitHub Actions. */
   repoPushedAt: string | null;
 }
 
-export type CheckId = 'site' | 'api' | 'briefing' | 'home' | 'login' | 'activity' | 'rehearsal';
+export type CheckId =
+  | 'site'
+  | 'api'
+  | 'briefing'
+  | 'home'
+  | 'login'
+  | 'hours'
+  | 'activity'
+  | 'rehearsal';
 
 export interface EvaluateOptions {
   /**
@@ -128,6 +183,8 @@ export interface Check {
 export interface Verdict {
   ok: boolean;
   today: string;
+  /** O dia do briefing que foi perguntado — ontem, antes de `BRIEFING_DUE_UTC_HOUR`. */
+  briefingDay: string;
   checks: Check[];
   apiProbe: { ms: number; woke: boolean | null; status: number | null; attempts: number };
 }
@@ -177,6 +234,58 @@ function authProbeBody(probe: Probe | null): AuthProbeBody | null {
   };
 }
 
+export interface HoursReading {
+  yesterday: { date: string; seconds: number };
+  month: { start: string; seconds: number };
+}
+
+/** O corpo de `GET /api/health/hours`, ou `null` se não é a leitura. */
+function hoursReading(probe: Probe | null): HoursReading | null {
+  if (probe?.status !== 200) return null;
+  const parsed = parseJson(probe.body) as { data?: Partial<HoursReading> } | null;
+  const data = parsed?.data;
+  if (
+    typeof data?.yesterday?.seconds !== 'number' ||
+    typeof data.yesterday.date !== 'string' ||
+    typeof data.month?.seconds !== 'number' ||
+    typeof data.month.start !== 'string'
+  ) {
+    return null;
+  }
+  return { yesterday: data.yesterday, month: data.month };
+}
+
+/**
+ * Abaixo disto de mês decorrido a projeção se cala — o `PACE_MIN_ELAPSED_HOURS`
+ * da `/admin` (`apps/web/lib/saturation.ts`): com poucas horas de amostra, uma
+ * acordada de 1 h no dia 1º projetaria o mês inteiro ligado (armadilha 24).
+ */
+export const MIN_PROJECTION_ELAPSED_HOURS = 24;
+
+/**
+ * **O mês no ritmo do mês**: as horas usadas ÷ as horas decorridas × as horas
+ * do mês — a mesma conta do ritmo do arco da `/admin` (`planPace`, na parte
+ * desta API), calada antes de {@link MIN_PROJECTION_ELAPSED_HOURS} h. O
+ * e-mail e a tela dizem o mesmo número.
+ *
+ * **Decisão do dono em 13/12/2026**, contra a proposta do PR de projetar no
+ * ritmo de ontem. O custo é sabido e aceito: a média carrega os dias ruins já
+ * passados, então depois de corrigida a causa o alarme segue vermelho até a
+ * média descer — com os números de novembro de 2026 (294 h em 13/11, 3 h/dia
+ * dali em diante), de ~13/11 a ~21/11. O "ontem acima de 10 h" é quem diz se
+ * a causa ainda está lá.
+ */
+export function projectMonthHours(reading: HoursReading, now: Date): number | null {
+  const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  const elapsedHours = (now.getTime() - monthStart) / 3_600_000;
+  if (elapsedHours < MIN_PROJECTION_ELAPSED_HOURS) return null;
+  const hoursInMonth = (nextMonth - monthStart) / 3_600_000;
+  return (reading.month.seconds / 3600 / elapsedHours) * hoursInMonth;
+}
+
+const hoursText = (hours: number) => `${hours.toFixed(1).replace('.', ',')} h`;
+
 function latestDate(probe: Probe): string | null {
   const parsed = parseJson(probe.body) as { data?: { date?: unknown } } | null;
   const date = parsed?.data?.date;
@@ -189,6 +298,8 @@ const describeProbe = (probe: Probe) =>
 /** O veredito — puro, sobre o que foi observado. */
 export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict {
   const today = o.now.toISOString().slice(0, 10);
+  const expected = briefingDayFor(o.now);
+  const early = expected !== today ? ' (o cron de hoje ainda não rodou)' : '';
   const checks: Check[] = [];
 
   // 1. O site.
@@ -242,8 +353,8 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
   const newest = o.latest?.status === 200 ? latestDate(o.latest) : null;
   if (state !== 'up' || o.latest === null) {
     checks.push({ id: 'briefing', state: 'skipped', summary: 'sem a API, não dá para perguntar' });
-  } else if (newest === today) {
-    checks.push({ id: 'briefing', state: 'ok', summary: `briefing de ${today} no ar` });
+  } else if (newest === expected || newest === today) {
+    checks.push({ id: 'briefing', state: 'ok', summary: `briefing de ${newest} no ar${newest === today ? '' : early}` });
   } else {
     checks.push({
       id: 'briefing',
@@ -251,7 +362,7 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
       summary:
         o.latest.status === 404
           ? 'nenhum briefing na API'
-          : `o briefing mais novo é de ${newest ?? 'data ilegível'}, não de ${today}`,
+          : `o briefing mais novo é de ${newest ?? 'data ilegível'}, não de ${expected}${early}`,
       action:
         'O run de hoje não gravou briefing. A faixa de desfechos da /admin diz em que etapa parou; o log do cron (`cron.daily-news`) na Vercel diz se ele acordou a API.',
     });
@@ -264,11 +375,11 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
   } else {
     const stale = HOME_LOCALES.filter((locale) => {
       const home = o.homes[locale];
-      return !(home?.status === 200 && home.body.includes(`/${locale}/article/${today}`));
+      return !(home?.status === 200 && home.body.includes(`/${locale}/article/${newest}`));
     });
     checks.push(
       stale.length === 0
-        ? { id: 'home', state: 'ok', summary: `as Homes mostram o briefing de ${today}` }
+        ? { id: 'home', state: 'ok', summary: `as Homes mostram o briefing de ${newest}` }
         : {
             id: 'home',
             state: 'fail',
@@ -301,20 +412,63 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
         action:
           '401 é o par `AUTH_JWT_SECRET` divergente entre a Vercel e o Render: todo leitor logado está recebendo 401. Confira que os dois valores são iguais nos dois painéis. `not-configured` é a variável ausente na Vercel; `unreachable`, a API sem responder ao cron.',
       });
-    } else if (day !== today) {
+    } else if (day === undefined || day < (newest ?? expected)) {
       checks.push({
         id: 'login',
         state: 'fail',
-        summary: `a sonda do login mais nova é de ${day}, não de ${today}`,
+        summary: `a sonda do login mais nova é de ${day}, não de ${newest ?? expected}`,
         action:
           'O cron não regenerou a sonda hoje. Procure `cron.daily-news.warm` no log da Vercel da hora do cron; o botão da /admin, com o run do dia fechado, refaz o conjunto.',
       });
     } else {
-      checks.push({ id: 'login', state: 'ok', summary: `a API aceitou a sonda do login em ${today}` });
+      checks.push({ id: 'login', state: 'ok', summary: `a API aceitou a sonda do login em ${day}` });
     }
   }
 
-  // 6. O próprio agendamento.
+  // 6. As horas da API — só com ela de pé (a leitura vem dela).
+  if (state !== 'up' || o.hours === null) {
+    checks.push({ id: 'hours', state: 'skipped', summary: 'sem a API, não dá para perguntar' });
+  } else {
+    const reading = hoursReading(o.hours);
+    if (reading === null) {
+      checks.push({
+        id: 'hours',
+        state: 'fail',
+        summary: `/api/health/hours ${describeProbe(o.hours)} — não é a leitura das horas`,
+        action:
+          'A rota das horas não respondeu com a leitura. Se a API acabou de ser promovida, confira que o deploy do Render subiu; se não, o log do Render diz por quê.',
+      });
+    } else {
+      const yesterday = reading.yesterday.seconds / 3600;
+      const month = reading.month.seconds / 3600;
+      const projected = projectMonthHours(reading, o.now);
+      const over: string[] = [];
+      if (yesterday > HOURS_YESTERDAY_LIMIT) {
+        over.push(`ontem (${reading.yesterday.date}) ${hoursText(yesterday)}, acima de ${HOURS_YESTERDAY_LIMIT} h`);
+      }
+      if (projected !== null && projected > HOURS_MONTH_LIMIT) {
+        over.push(`o mês termina em ~${Math.round(projected)} h no ritmo do mês, acima de ${HOURS_MONTH_LIMIT} h`);
+      }
+      const pace =
+        projected === null
+          ? `sem projeção antes de ${MIN_PROJECTION_ELAPSED_HOURS} h de mês`
+          : `~${Math.round(projected)} h no ritmo do mês`;
+      const facts = `ontem ${hoursText(yesterday)}; mês ${hoursText(month)}, ${pace}`;
+      checks.push(
+        over.length === 0
+          ? { id: 'hours', state: 'ok', summary: facts }
+          : {
+              id: 'hours',
+              state: 'fail',
+              summary: over.join('; '),
+              action:
+                'Algo mantém a API acordada. O suspeito de novembro de 2026 foi robô regenerando `/news/[id]` (cada regeneração da ISR chama a API): `vercel logs requests --scope tavinholocos-projects --project newra-news-web --since 12h --json` diz quem, e o `robots.txt` é o remédio. As 750 h são do workspace, divididas com o `NetsheetEngine`: Render → Billing diz quanto sobra.',
+            },
+      );
+    }
+  }
+
+  // 7. O próprio agendamento.
   const pushedAt = o.repoPushedAt === null ? Number.NaN : new Date(o.repoPushedAt).getTime();
   if (!Number.isFinite(pushedAt)) {
     // Fora do GitHub Actions, ou a leitura do `pushed_at` falhou: um alarme
@@ -334,7 +488,7 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
     );
   }
 
-  // 7. O ensaio — por último, depois de as seis serem respondidas de verdade.
+  // 8. O ensaio — por último, depois de as sete serem respondidas de verdade.
   if (options.rehearsal) {
     checks.push({
       id: 'rehearsal',
@@ -348,6 +502,7 @@ export function evaluate(o: Observation, options: EvaluateOptions = {}): Verdict
   return {
     ok: checks.every((c) => c.state !== 'fail'),
     today,
+    briefingDay: expected,
     checks,
     apiProbe: {
       ms: first?.ms ?? 0,
@@ -432,10 +587,13 @@ export async function observe(opts: ObserveOptions): Promise<Observation> {
     ? await get(opts.fetch, `${opts.apiUrl}/api/articles/latest`, PAGE_TIMEOUT_MS)
     : null;
 
+  // As horas vêm da API, e só com ela já acordada — a pergunta não acorda nada.
+  const hours = up ? await get(opts.fetch, `${opts.apiUrl}/api/health/hours`, PAGE_TIMEOUT_MS) : null;
+
   // Do **site**, guardada pela ISR: lê o que o cron perguntou, não pergunta.
   const authProbe = await get(opts.fetch, `${opts.siteUrl}/api/health/auth`, PAGE_TIMEOUT_MS);
 
-  return { now: opts.now(), homes, api, latest, authProbe, repoPushedAt: opts.repoPushedAt };
+  return { now: opts.now(), homes, api, latest, authProbe, hours, repoPushedAt: opts.repoPushedAt };
 }
 
 export interface MainDeps {
