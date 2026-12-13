@@ -9695,6 +9695,23 @@ briefing com `gemini-3.8-flash`; nos 7 runs seguintes, **fallback para o Groq
 em no máximo 1**. Se o 3.8 der 503 como o 2.5, o horário não era a causa — e
 a próxima pergunta é o limite do nível gratuito na página da conta.
 
+> **Reconferido em 13/12/2026, com o PR ainda aberto — e o prazo passou.**
+> A página de descontinuações, relida hoje, confirma: desde **01/12** o
+> endpoint do `gemini-2.5-flash` **roteia para o `gemini-3.5-flash-lite`**, e
+> o `gemini-3.8-flash` segue estável, sem data de desligamento. Em produção
+> (Neon), o `modelVersion` dos briefings de dezembro continua dizendo
+> `gemini-2.5-flash` — que é o valor da variável, não o modelo que
+> respondeu —, e **o tamanho caiu pela metade no mesmo dia**: 8–10 mil
+> caracteres em novembro, 4–5 mil desde 01/12, e **dois briefings publicados
+> com ~610 caracteres, cortados no meio da frase** (06/12, "A Austrália segue
+> na vanguarda da fiscal"; 11/12). Um corte desses não é limite de tokens: é o
+> `parts[0].text` lendo só a primeira parte de uma resposta que o modelo
+> novo devolve partida — exatamente o que o `responseText` deste PR corrige.
+> **Causa provável, não provada**: sem a chave de produção não há ensaio; a
+> prova é o primeiro run depois da promoção (briefing de 8 mil ou mais
+> caracteres, `modelVersion` `gemini-3.8-flash`). O portão de saída deixou
+> passar porque tem teto e não piso — corrigido em PR próprio (item 111).
+
 ## Fase 1 — Setup e Infraestrutura ✅ Concluída em 2026-03-13
 
 ### Checklist do PRD (seção 17)
